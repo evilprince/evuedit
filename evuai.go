@@ -76,10 +76,13 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "       evuai --query <natural-language query>")
 		fmt.Fprintln(stderr, "Options:")
 		fs.PrintDefaults()
+		fmt.Fprintln(stderr, "Hugging Face is used only when no evuedit module matches; set HF_TOKEN to enable this low-priority fallback.")
 	}
 	query := fs.String("query", "", "Natural-language editing request (or pass it as a positional argument)")
 	modules := fs.String("module", "", "Comma-separated modules to consider (default: all modules)")
-	model := fs.String("model", "", "OpenAI model (default: OPENAI_MODEL or gpt-4.1-mini)")
+	sessionName := fs.String("session", "", "Continue a named local conversation session")
+	model := fs.String("model", "", "OpenAI model (default: OPENAI_MODEL or gpt-6.1-terra)")
+	hfModel := fs.String("hf-model", "", "Hugging Face fallback model (default: HF_MODEL or openai/gpt-oss-120b:cheapest)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -94,6 +97,14 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 	if strings.TrimSpace(*query) == "" {
 		return errors.New("a natural-language query is required")
 	}
+	var session *plannerSession
+	if strings.TrimSpace(*sessionName) != "" {
+		var err error
+		session, err = loadPlannerSession(*sessionName)
+		if err != nil {
+			return err
+		}
+	}
 	apiKey := strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
 	if apiKey == "" {
 		return errors.New("OPENAI_API_KEY is required")
@@ -107,7 +118,14 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 		chosenModel = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
 	}
 	if chosenModel == "" {
-		chosenModel = "gpt-4.1-mini"
+		chosenModel = "gpt-6.1-terra"
+	}
+	chosenHFModel := strings.TrimSpace(*hfModel)
+	if chosenHFModel == "" {
+		chosenHFModel = strings.TrimSpace(os.Getenv("HF_MODEL"))
+	}
+	if chosenHFModel == "" {
+		chosenHFModel = defaultHuggingFaceModel
 	}
 
 	var moduleList []string
@@ -116,7 +134,7 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 		moduleList = append(moduleList, module.Name)
 		fmt.Fprintf(&moduleDescriptions, "- %s: %s\n", module.Name, module.Description)
 	}
-	selectionInput := "Available evuedit modules:\n" + moduleDescriptions.String() + "\nUser request:\n" + *query
+	selectionInput := formatSessionInput(session, "Available evuedit modules:\n"+moduleDescriptions.String()+"\nCurrent user request:\n"+*query)
 	selectionResponse, err := callPlannerAPI(apiKey, plannerRequest{
 		Model: chosenModel, Instructions: moduleSelectionInstructions, Input: selectionInput,
 		Tools: []plannerTool{moduleSelectorTool(moduleList)}, ToolChoice: "auto", ParallelToolCalls: false,
@@ -129,19 +147,10 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if !ok {
-		message := responseText(selectionResponse)
-		if message == "" {
-			message = "No module matched the request."
-		}
-		fmt.Fprintln(stdout, message)
-		return nil
+		return processHuggingFaceWithSession(session, *query, chosenHFModel, strings.TrimSpace(os.Getenv("HF_TOKEN")), responseText(selectionResponse), stdout)
 	}
 	if selection.Module == "none" {
-		if selection.Reason == "" {
-			selection.Reason = "No available module fits this request."
-		}
-		fmt.Fprintln(stdout, selection.Reason)
-		return nil
+		return processHuggingFaceWithSession(session, *query, chosenHFModel, strings.TrimSpace(os.Getenv("HF_TOKEN")), selection.Reason, stdout)
 	}
 
 	selectedTools, err := loadPlannerTools(selection.Module)
@@ -149,7 +158,8 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	argumentResponse, err := callPlannerAPI(apiKey, plannerRequest{
-		Model: chosenModel, Instructions: argumentPlanningInstructions, Input: *query,
+		Model: chosenModel, Instructions: argumentPlanningInstructions,
+		Input: formatSessionInput(session, "Selected module: "+selection.Module+". Selection reason: "+selection.Reason+".\nCurrent user request:\n"+*query),
 		Tools: selectedTools, ToolChoice: "auto", ParallelToolCalls: false,
 	})
 	if err != nil {
@@ -159,7 +169,15 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 	if err := printPlannerResult(stdout, argumentResponse); err != nil {
 		return err
 	}
-	return nil
+	return savePlannerSessionTurn(session, *query, selection.Module, summarizePlannerResponse(argumentResponse))
+}
+
+func processHuggingFaceWithSession(session *plannerSession, query, model, token, routerNote string, stdout io.Writer) error {
+	var captured bytes.Buffer
+	if err := processByHuggingFace(query, model, token, routerNote, io.MultiWriter(stdout, &captured)); err != nil {
+		return err
+	}
+	return savePlannerSessionTurn(session, query, "none", captured.String())
 }
 
 type moduleSelection struct {

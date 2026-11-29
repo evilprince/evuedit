@@ -1,0 +1,99 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: evuedit-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evuedit-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: evuedit-server
+  template:
+    metadata:
+      labels:
+        app: evuedit-server
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: evuedit-server
+          image: evuedit-server:0.1.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --listen
+            - 0.0.0.0:8080
+            - --data-dir
+            - /data
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: EVUEDIT_SERVER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: evuedit-server-auth
+                  key: token
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: evuedit-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: evuedit-server
+spec:
+  type: ClusterIP
+  selector:
+    app: evuedit-server
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

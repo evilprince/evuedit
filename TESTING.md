@@ -49,6 +49,7 @@ The tests use Go's standard library. Motion and preset execution is checked with
 | --- | --- |
 | `TestImageFilterHelpAndList` | Confirms module help and `--list` show the available named image effects. |
 | `TestImageFilterCatalogLoadsVersionedDefinitions` | Confirms the embedded JSON catalog loads its filter properties and rejects unsupported versions, duplicate IDs, and missing filter graphs. |
+| `TestImageFilterPropertyCatalogPreservesFoodLooks` | Confirms filter property values map to exposure, color, and texture stages. |
 | `TestImageFilterToolValidatesFilterPathsAndFormats` | Confirms unknown filters, missing required arguments, unsupported formats, and unsafe output paths fail before encoding. |
 | `TestImageFilterToolRunsFFmpegAndDoesNotOverwrite` | Uses fake FFmpeg/ffprobe programs to verify filter graph selection, Facebook placement resize dimensions, explicit WebP conversion and quality, fixed output folder, success reporting, and existing-output protection. |
 | `TestImageResizePresetsIncludePlatformDimensions` | Confirms YouTube maps to 1280×720 and Instagram/Facebook Reels map to 1080×1920, and the five Facebook image placements map to their named dimensions. |
@@ -100,3 +101,15 @@ Expected output is a JPEG with `1280x720` dimensions and sRGB color. Repeat with
 | `TestImageFilterFolderBatchCreatesStableNames` | Uses fake FFmpeg/ffprobe tools to verify filter reuse, image ordering, output naming, and skipped files. |
 | `TestThumbFolderBatchAppliesTemplateAndHeadline` | Uses fake ImageMagick to verify one template/headline is applied to each image with source-based names. |
 | `TestMotionFolderBatchCreatesOneVideoPerImage` | Uses fake FFmpeg to verify one same-template video is generated per still image. |
+
+## WebSocket server and Node client (`server_websocket_test.go`)
+
+The Go server tests authenticate WebSocket handshakes, exchange planner messages, replay job events, and verify subscriptions are removed on disconnect. When Node.js and the Node client dependencies are installed, `go test ./...` also launches the Node client against the Go server to cover planner requests and event-stream disconnect cleanup. Those cross-language cases skip when Node or its dependencies are unavailable.
+
+The Node client package has its own protocol tests for bearer authentication, session forwarding, abort handling, and remote disconnects:
+
+```sh
+cd packages/node-client
+npm install
+npm test
+```

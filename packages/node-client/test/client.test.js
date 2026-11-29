@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import test from 'node:test';
+import { WebSocketServer } from 'ws';
+import { EvueditAPIError, EvueditClient } from '../src/index.js';
+
+async function startSocketFixture(onConnection) {
+  const server = createServer();
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (request, socket, head) => {
+    if (request.headers.authorization !== 'Bearer test-token') {
+      socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    wss.handleUpgrade(request, socket, head, (connection) => {
+      wss.emit('connection', connection, request);
+      onConnection(connection, request);
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  return {
+    client: new EvueditClient({ baseURL: `http://127.0.0.1:${port}`, token: 'test-token' }),
+    close: async () => {
+      for (const socket of wss.clients) socket.terminate();
+      await new Promise((resolve) => wss.close(resolve));
+      await new Promise((resolve) => server.close(resolve));
+    }
+  };
+}
+
+test('plan connects with bearer auth and sends the caller session', async (t) => {
+  let received;
+  const requested = new Promise((resolve) => {
+    received = resolve;
+  });
+  const fixture = await startSocketFixture((socket, request) => {
+    socket.once('message', (raw) => {
+      const message = JSON.parse(raw.toString());
+      received({ message, authorization: request.headers.authorization });
+      socket.send(JSON.stringify({
+        type: 'plan.result',
+        requestId: message.requestId,
+        output: 'Suggested module: evuthumb'
+      }));
+    });
+  });
+  t.after(fixture.close);
+
+  const result = await fixture.client.plan({
+    query: 'make this thumbnail square',
+    session: 'campaign-42'
+  });
+  const { message, authorization } = await requested;
+  assert.equal(authorization, 'Bearer test-token');
+  assert.equal(message.type, 'plan');
+  assert.equal(message.query, 'make this thumbnail square');
+  assert.equal(message.session, 'campaign-42');
+  assert.equal(result.requestId, message.requestId);
+  assert.equal(result.output, 'Suggested module: evuthumb');
+});
+
+test('plan rejects an unauthorized WebSocket handshake', async (t) => {
+  const fixture = await startSocketFixture(() => {});
+  t.after(fixture.close);
+  fixture.client.token = 'wrong-token';
+
+  await assert.rejects(
+    fixture.client.plan({ query: 'create a thumbnail' }),
+    (error) => error instanceof EvueditAPIError && error.status === 401
+  );
+});
+
+test('plan abort closes the WebSocket and rejects the request', async (t) => {
+  let received;
+  let disconnected;
+  const requested = new Promise((resolve) => { received = resolve; });
+  const closed = new Promise((resolve) => { disconnected = resolve; });
+  const fixture = await startSocketFixture((socket) => {
+    socket.once('message', () => received());
+    socket.once('close', () => disconnected());
+  });
+  t.after(fixture.close);
+  const controller = new AbortController();
+  const promise = fixture.client.plan({ query: 'create a thumbnail', signal: controller.signal });
+
+  await requested;
+  controller.abort(new Error('caller canceled'));
+  await assert.rejects(promise, /caller canceled/);
+  await Promise.race([
+    closed,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('WebSocket did not close')), 2000))
+  ]);
+});
+
+test('plan reports a server disconnect before a response', async (t) => {
+  let received;
+  const requested = new Promise((resolve) => { received = resolve; });
+  const fixture = await startSocketFixture((socket) => {
+    socket.once('message', () => {
+      received();
+      socket.close(1011, 'server shutdown');
+    });
+  });
+  t.after(fixture.close);
+  const promise = fixture.client.plan({ query: 'create a thumbnail' });
+  await requested;
+  await assert.rejects(promise, /closed before a result/);
+});

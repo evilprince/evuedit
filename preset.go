@@ -211,6 +211,10 @@ func validatePreset(item colorPreset) error {
 }
 
 func (presetTool) Run(args []string, stdout, stderr io.Writer) error {
+	return (presetTool{}).RunContext(context.Background(), args, stdout, stderr)
+}
+
+func (presetTool) RunContext(parent context.Context, args []string, stdout, stderr io.Writer) error {
 	if handled, err := runPresetFolderBatch(args, stdout, stderr); handled {
 		return err
 	}
@@ -324,7 +328,7 @@ func (presetTool) Run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return errors.New("ffprobe was not found on PATH; install FFmpeg (which includes ffprobe) and try again")
 	}
-	dimensions, err := probeVideoDimensions(ffprobe, inPath)
+	dimensions, err := probeVideoDimensionsContext(parent, ffprobe, inPath)
 	if err != nil {
 		return fmt.Errorf("inspect input video: %w", err)
 	}
@@ -354,7 +358,7 @@ func (presetTool) Run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, ffmpeg,
 		"-nostdin", "-hide_banner", "-n", "-stats_period", "1", "-i", inPath,
@@ -383,7 +387,11 @@ func (presetTool) Run(args []string, stdout, stderr io.Writer) error {
 type videoDimensions struct{ width, height int }
 
 func probeVideoDimensions(ffprobe, path string) (videoDimensions, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	return probeVideoDimensionsContext(context.Background(), ffprobe, path)
+}
+
+func probeVideoDimensionsContext(parent context.Context, ffprobe, path string) (videoDimensions, error) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", path).Output()
 	if err != nil {

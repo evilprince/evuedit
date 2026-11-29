@@ -1,0 +1,388 @@
+import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { basename } from 'node:path';
+import http from 'node:http';
+import https from 'node:https';
+import FormData from 'form-data';
+import WebSocket from 'ws';
+
+export class EvueditAPIError extends Error {
+  constructor(message, { status, code, body } = {}) {
+    super(message);
+    this.name = 'EvueditAPIError';
+    this.status = status;
+    this.code = code;
+    this.body = body;
+  }
+}
+
+function withCallback(promise, callback) {
+  if (typeof callback !== 'function') return promise;
+  promise.then((value) => callback(null, value), (error) => callback(error));
+  return undefined;
+}
+
+function terminalEvent(event) {
+  return ['succeeded', 'failed', 'canceled'].includes(event?.type);
+}
+
+function terminalState(state) {
+  return ['succeeded', 'failed', 'canceled'].includes(state);
+}
+
+function toWebSocketURL(baseURL, jobId, after) {
+  const url = new URL(`/v1/jobs/${encodeURIComponent(jobId)}/events`, baseURL);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  if (after > 0) url.searchParams.set('after', String(after));
+  return url;
+}
+
+function toAgentWebSocketURL(baseURL) {
+  const url = new URL('/v1/agent', baseURL);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url;
+}
+
+export class EvueditEventStream extends EventEmitter {
+  constructor({ baseURL, token, jobId, after = 0, reconnect = true, maxReconnectDelay = 30000 }) {
+    super();
+    this.baseURL = baseURL;
+    this.token = token;
+    this.jobId = jobId;
+    this.lastEventId = after;
+    this.reconnect = reconnect;
+    this.maxReconnectDelay = maxReconnectDelay;
+    this.delay = 500;
+    this.closed = false;
+    this.socket = null;
+    this.timer = null;
+    this.connect();
+  }
+
+  connect() {
+    if (this.closed) return;
+    const url = toWebSocketURL(this.baseURL, this.jobId, this.lastEventId);
+    const socket = new WebSocket(url, { headers: { Authorization: `Bearer ${this.token}` } });
+    this.socket = socket;
+    socket.on('open', () => {
+      this.delay = 500;
+      this.emit('open');
+    });
+    socket.on('message', (raw) => {
+      let event;
+      try {
+        event = JSON.parse(raw.toString());
+      } catch (error) {
+        this.emit('connectionError', error);
+        return;
+      }
+      if (Number.isSafeInteger(event.id) && event.id > this.lastEventId) {
+        this.lastEventId = event.id;
+      }
+      this.emit('event', event);
+      if (event.type === 'log') this.emit('progress', event);
+      if (event.type === 'succeeded') this.emit('completed', event);
+      if (event.type === 'failed') this.emit('failed', event);
+      if (event.type === 'canceled') this.emit('canceled', event);
+      if (terminalEvent(event)) this.close();
+    });
+    socket.on('error', (error) => this.emit('connectionError', error));
+    socket.on('close', () => {
+      this.emit('close');
+      if (!this.closed && this.reconnect) this.scheduleReconnect();
+    });
+  }
+
+  scheduleReconnect() {
+    if (this.timer || this.closed) return;
+    const wait = this.delay;
+    this.delay = Math.min(this.delay * 2, this.maxReconnectDelay);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.connect();
+    }, wait);
+    this.timer.unref?.();
+  }
+
+  close() {
+    this.closed = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    if (this.socket && this.socket.readyState < WebSocket.CLOSING) this.socket.close();
+  }
+}
+
+export class EvueditJob {
+  constructor(client, snapshot) {
+    this.client = client;
+    this.snapshot = snapshot;
+    this.id = snapshot.id;
+    this.module = snapshot.module;
+  }
+
+  refresh(callback) {
+    return withCallback(this.client._request(`/v1/jobs/${encodeURIComponent(this.id)}`), callback);
+  }
+
+  cancel(callback) {
+    const promise = this.client._request(`/v1/jobs/${encodeURIComponent(this.id)}`, { method: 'DELETE' })
+      .then((snapshot) => {
+        this.snapshot = snapshot;
+        return snapshot;
+      });
+    return withCallback(promise, callback);
+  }
+
+  watch(options = {}) {
+    return new EvueditEventStream({
+      baseURL: this.client.baseURL,
+      token: this.client.token,
+      jobId: this.id,
+      after: options.after ?? 0,
+      reconnect: options.reconnect ?? true,
+      maxReconnectDelay: options.maxReconnectDelay ?? 30000
+    });
+  }
+
+  wait(options = {}, callback) {
+    const promise = this._wait(options);
+    return withCallback(promise, callback);
+  }
+
+  async _wait({ pollInterval = 1000, timeout = 0, signal } = {}) {
+    const started = Date.now();
+    while (true) {
+      if (signal?.aborted) throw signal.reason ?? new Error('Waiting for job was aborted');
+      const snapshot = await this.refresh();
+      this.snapshot = snapshot;
+      if (terminalState(snapshot.state)) return snapshot;
+      if (timeout > 0 && Date.now() - started >= timeout) {
+        throw new Error(`Timed out waiting for job ${this.id}`);
+      }
+      await new Promise((resolve, reject) => {
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(signal.reason ?? new Error('Waiting for job was aborted'));
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, pollInterval);
+        if (signal) {
+          if (signal.aborted) onAbort();
+          else signal.addEventListener('abort', onAbort, { once: true });
+        }
+      });
+    }
+  }
+
+  downloadResult(options = {}, callback) {
+    const promise = this.client._downloadResult(this.id, options);
+    return withCallback(promise, callback);
+  }
+}
+
+export class EvueditClient {
+  constructor({ baseURL, token, timeout = 30000, fetchImpl = globalThis.fetch } = {}) {
+    if (!baseURL) throw new TypeError('baseURL is required');
+    if (!token) throw new TypeError('token is required');
+    if (typeof fetchImpl !== 'function') throw new TypeError('a Fetch-compatible implementation is required');
+    this.baseURL = baseURL.endsWith('/') ? baseURL : `${baseURL}/`;
+    this.token = token;
+    this.timeout = timeout;
+    this.fetch = fetchImpl;
+  }
+
+  health(callback) {
+    return withCallback(this._request('/v1/health'), callback);
+  }
+
+  capabilities(callback) {
+    return withCallback(this._request('/v1/capabilities'), callback);
+  }
+
+  plan({ query, session, modules, model, signal, timeout = 180000 } = {}, callback) {
+    const promise = this._plan({ query, session, modules, model, signal, timeout });
+    return withCallback(promise, callback);
+  }
+
+  async _plan({ query, session, modules, model, signal, timeout }) {
+    if (typeof query !== 'string' || !query.trim()) throw new TypeError('query is required');
+    if (session !== undefined && (typeof session !== 'string' || !session.trim())) throw new TypeError('session must be a non-empty string when provided');
+    if (signal?.aborted) throw signal.reason ?? new Error('Planning request was aborted');
+    const requestId = randomUUID();
+    const url = toAgentWebSocketURL(this.baseURL);
+    return new Promise((resolve, reject) => {
+      const socket = new WebSocket(url, { headers: { Authorization: `Bearer ${this.token}` } });
+      let settled = false;
+      const timer = timeout > 0 ? setTimeout(() => finish(new Error('Planning request timed out')), timeout) : null;
+      const onAbort = () => finish(signal.reason ?? new Error('Planning request was aborted'));
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const finish = (error, value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) {
+          if (socket.readyState < WebSocket.CLOSING) socket.close();
+          reject(error);
+        } else {
+          socket.close();
+          resolve(value);
+        }
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      socket.on('open', () => {
+        socket.send(JSON.stringify({ type: 'plan', requestId, query, session, modules, model }));
+      });
+      socket.on('message', (raw) => {
+        let message;
+        try { message = JSON.parse(raw.toString()); } catch {
+          finish(new Error('Server returned an invalid planner response'));
+          return;
+        }
+        if (message.requestId && message.requestId !== requestId) return;
+        if (message.type === 'plan.error') {
+          finish(new EvueditAPIError(message.error ?? 'Planner request failed', { code: 'plan_error', body: message }));
+        } else if (message.type === 'plan.result') {
+          finish(null, { requestId, output: message.output ?? '' });
+        }
+      });
+      socket.on('unexpected-response', (_request, response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let body;
+          try { body = text ? JSON.parse(text) : {}; } catch { body = { message: text }; }
+          finish(new EvueditAPIError(body?.error?.message ?? `WebSocket handshake failed with HTTP ${response.statusCode}`, {
+            status: response.statusCode,
+            code: body?.error?.code,
+            body
+          }));
+        });
+      });
+      socket.on('error', (error) => finish(error));
+      socket.on('close', (code, reason) => {
+        if (!settled) finish(new Error(`Planner connection closed before a result (${code}: ${reason.toString()})`));
+      });
+    });
+  }
+
+  submitJob({ module, options = {}, files = {}, signal } = {}, callback) {
+    const promise = this._submitJob({ module, options, files, signal }).then((snapshot) => new EvueditJob(this, snapshot));
+    return withCallback(promise, callback);
+  }
+
+  async _submitJob({ module, options, files, signal }) {
+    if (!module) throw new TypeError('module is required');
+    const form = new FormData();
+    form.append('module', module);
+    form.append('options', JSON.stringify(options));
+    for (const [field, file] of Object.entries(files ?? {})) {
+      if (typeof file === 'string') {
+        const stream = createReadStream(file);
+        stream.on('error', (error) => form.emit('error', error));
+        form.append(field, stream, { filename: basename(file) });
+      } else if (file && typeof file === 'object' && typeof file.path === 'string') {
+        const stream = createReadStream(file.path);
+        stream.on('error', (error) => form.emit('error', error));
+        form.append(field, stream, { filename: file.filename ?? basename(file.path) });
+      } else if (file && typeof file === 'object' && (Buffer.isBuffer(file.data) || file.data instanceof Uint8Array) && typeof file.filename === 'string') {
+        form.append(field, Buffer.from(file.data), { filename: file.filename });
+      } else {
+        throw new TypeError(`file ${field} must be a path, { path, filename }, or { data: Buffer|Uint8Array, filename }`);
+      }
+    }
+    return this._multipart('/v1/jobs', form, signal);
+  }
+
+  async _multipart(path, form, signal) {
+    const url = new URL(path, this.baseURL);
+    const transport = url.protocol === 'https:' ? https : http;
+    return new Promise((resolve, reject) => {
+      const request = transport.request(url, {
+        method: 'POST',
+        headers: form.getHeaders({ Authorization: `Bearer ${this.token}` })
+      }, (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('error', reject);
+        response.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let body;
+          try { body = text ? JSON.parse(text) : {}; } catch { body = { message: text }; }
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            reject(new EvueditAPIError(body?.error?.message ?? `Request failed with HTTP ${response.statusCode}`, {
+              status: response.statusCode,
+              code: body?.error?.code,
+              body
+            }));
+            return;
+          }
+          resolve(body);
+        });
+      });
+      request.setTimeout(this.timeout, () => request.destroy(new Error('Request timed out')));
+      request.on('error', reject);
+      if (signal) {
+        if (signal.aborted) {
+          request.destroy(signal.reason ?? new Error('Request aborted'));
+          return;
+        }
+        signal.addEventListener('abort', () => request.destroy(signal.reason ?? new Error('Request aborted')), { once: true });
+      }
+      form.on('error', (error) => request.destroy(error));
+      form.pipe(request);
+    });
+  }
+
+  async _request(path, { method = 'GET', body, signal, headers = {} } = {}) {
+    const response = await this.fetch(new URL(path, this.baseURL), {
+      method,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { Authorization: `Bearer ${this.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
+      signal
+    });
+    const text = await response.text();
+    let data;
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { message: text }; }
+    if (!response.ok) {
+      throw new EvueditAPIError(data?.error?.message ?? `Request failed with HTTP ${response.status}`, {
+        status: response.status,
+        code: data?.error?.code,
+        body: data
+      });
+    }
+    return data;
+  }
+
+  async _downloadResult(jobId, { outputPath, signal } = {}) {
+    const response = await this.fetch(new URL(`/v1/jobs/${encodeURIComponent(jobId)}/result`, this.baseURL), {
+      headers: { Authorization: `Bearer ${this.token}` },
+      signal
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      let body;
+      try { body = text ? JSON.parse(text) : {}; } catch { body = { message: text }; }
+      throw new EvueditAPIError(body?.error?.message ?? `Request failed with HTTP ${response.status}`, {
+        status: response.status,
+        code: body?.error?.code,
+        body
+      });
+    }
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (outputPath) {
+      await writeFile(outputPath, buffer);
+      return outputPath;
+    }
+    return buffer;
+  }
+}
+
+export { basename };

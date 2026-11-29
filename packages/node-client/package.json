@@ -1,0 +1,45 @@
+{
+  "name": "@evaevilp/evuedit-client",
+  "version": "0.1.2",
+  "description": "Node.js client for the evuedit processing server",
+  "keywords": [
+    "evuedit",
+    "media-processing",
+    "video",
+    "image",
+    "thumbnail",
+    "nodejs",
+    "client",
+    "websocket",
+    "ffmpeg"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.js"
+    }
+  },
+  "files": [
+    "src/",
+    "types/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "form-data": "^4.0.4",
+    "ws": "^8.22.2"
+  }
+}

@@ -37,6 +37,16 @@ type imageFilterProperties struct {
 	Texture    float64 `json:"texture"`
 }
 
+type imageAdjustments struct {
+	strength    float64
+	exposure    float64
+	brightness  float64
+	contrast    float64
+	saturation  float64
+	temperature float64
+	tint        float64
+}
+
 type imageResizeSize struct {
 	width  int
 	height int
@@ -155,6 +165,10 @@ func loadEmbeddedImageFilters() ([]imageFilter, error) {
 }
 
 func (imageFilterTool) Run(args []string, stdout, stderr io.Writer) error {
+	return (imageFilterTool{}).RunContext(context.Background(), args, stdout, stderr)
+}
+
+func (imageFilterTool) RunContext(parent context.Context, args []string, stdout, stderr io.Writer) error {
 	if handled, err := runImageFilterFolderBatch(args, stdout, stderr); handled {
 		return err
 	}
@@ -170,6 +184,13 @@ func (imageFilterTool) Run(args []string, stdout, stderr io.Writer) error {
 	resize := fs.String("resize", "", "resize preset: square, portrait, story, or landscape (center-crops to exact dimensions)")
 	format := fs.String("format", "", "output format: jpg, png, or webp (can add extension to --output)")
 	quality := fs.Int("quality", -1, "JPEG/WebP quality from 1 to 100 (default: 90; PNG is lossless)")
+	strength := fs.Float64("strength", 100, "filter strength from 0 (original) to 100 (full effect)")
+	exposure := fs.Float64("exposure", 0, "exposure adjustment in stops from -2 to 2")
+	brightness := fs.Float64("brightness", 0, "brightness adjustment from -1 to 1")
+	contrast := fs.Float64("contrast", 1, "contrast multiplier from 0.1 to 3")
+	saturation := fs.Float64("saturation", 1, "color saturation multiplier from 0 to 3")
+	temperature := fs.Float64("temperature", 0, "blue-to-warm color adjustment from -1 (cool) to 1 (warm)")
+	tint := fs.Float64("tint", 0, "green-to-magenta color adjustment from -1 to 1")
 	list := fs.Bool("list", false, "list available image filters")
 	fs.Usage = func() { printImageFilterHelp(stdout) }
 	if err := fs.Parse(args); err != nil {
@@ -182,7 +203,7 @@ func (imageFilterTool) Run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("unexpected positional arguments: %s", strings.Join(fs.Args(), " "))
 	}
 	if *list {
-		if *filterName != "" || *input != "" || *output != "" || *resize != "" || *format != "" || *quality != -1 {
+		if *filterName != "" || *input != "" || *output != "" || *resize != "" || *format != "" || *quality != -1 || *strength != 100 || *exposure != 0 || *brightness != 0 || *contrast != 1 || *saturation != 1 || *temperature != 0 || *tint != 0 {
 			return errors.New("--list cannot be combined with filter application options")
 		}
 		printImageFilterList(stdout, filters)
@@ -202,6 +223,10 @@ func (imageFilterTool) Run(args []string, stdout, stderr io.Writer) error {
 	}
 	if *quality != -1 && (*quality < 1 || *quality > 100) {
 		return errors.New("--quality must be between 1 and 100")
+	}
+	adjustments := imageAdjustments{strength: *strength, exposure: *exposure, brightness: *brightness, contrast: *contrast, saturation: *saturation, temperature: *temperature, tint: *tint}
+	if err := validateImageAdjustments(adjustments); err != nil {
+		return err
 	}
 	inputExt := strings.ToLower(filepath.Ext(*input))
 	if !supportedImageExtension(inputExt) {
@@ -280,21 +305,23 @@ func (imageFilterTool) Run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return errors.New("ffprobe was not found on PATH; install FFmpeg and try again")
 	}
-	if _, err := probeVideoDimensions(ffprobe, inPath); err != nil {
+	if _, err := probeVideoDimensionsContext(parent, ffprobe, inPath); err != nil {
 		return fmt.Errorf("inspect input image: %w", err)
 	}
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		return errors.New("FFmpeg was not found on PATH; install FFmpeg and try again")
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	for i, item := range selectedFilters {
 		graph := item.graph()
+		resizeGraph := ""
 		if resizing {
-			graph = fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,%s", resizeSize.width, resizeSize.height, resizeSize.width, resizeSize.height, graph)
+			resizeGraph = fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=increase:flags=bicubic,crop=%d:%d", resizeSize.width, resizeSize.height, resizeSize.width, resizeSize.height)
 		}
-		argsFFmpeg := []string{"-nostdin", "-hide_banner", "-n", "-i", inPath, "-vf", graph, "-frames:v", "1"}
+		filterComplex := buildImageFilterComplex(graph, adjustments, resizeGraph)
+		argsFFmpeg := []string{"-nostdin", "-hide_banner", "-n", "-i", inPath, "-filter_complex", filterComplex, "-map", "[out]", "-frames:v", "1"}
 		switch outputExt {
 		case ".jpg", ".jpeg":
 			qualityValue := *quality
@@ -329,6 +356,66 @@ func (imageFilterTool) Run(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "Wrote %s\n", outPaths[i])
 	}
 	return nil
+}
+
+func validateImageAdjustments(a imageAdjustments) error {
+	if a.strength < 0 || a.strength > 100 {
+		return errors.New("--strength must be between 0 and 100")
+	}
+	if a.exposure < -2 || a.exposure > 2 {
+		return errors.New("--exposure must be between -2 and 2")
+	}
+	if a.brightness < -1 || a.brightness > 1 {
+		return errors.New("--brightness must be between -1 and 1")
+	}
+	if a.contrast < 0.1 || a.contrast > 3 {
+		return errors.New("--contrast must be between 0.1 and 3")
+	}
+	if a.saturation < 0 || a.saturation > 3 {
+		return errors.New("--saturation must be between 0 and 3")
+	}
+	if a.temperature < -1 || a.temperature > 1 {
+		return errors.New("--temperature must be between -1 and 1")
+	}
+	if a.tint < -1 || a.tint > 1 {
+		return errors.New("--tint must be between -1 and 1")
+	}
+	return nil
+}
+
+// Split and blend only when strength is below 100, so full strength retains the
+// original filter rendering path. Color controls are applied after the blend.
+func buildImageFilterComplex(filterGraph string, a imageAdjustments, resizeGraph string) string {
+	var parts []string
+	source := "[0:v]"
+	if resizeGraph != "" {
+		parts = append(parts, "[0:v]"+resizeGraph+"[source]")
+		source = "[source]"
+	}
+	if a.strength < 100 && filterGraph != "" {
+		parts = append(parts, fmt.Sprintf("%ssplit=2[base][effect];[effect]%s[filtered];[base][filtered]blend=all_expr='A*(1-%g)+B*%g':shortest=1[look]", source, filterGraph, a.strength/100, a.strength/100))
+	} else if filterGraph != "" {
+		parts = append(parts, source+filterGraph+"[look]")
+	} else {
+		parts = append(parts, source+"null[look]")
+	}
+	controls := make([]string, 0, 3)
+	if a.exposure != 0 {
+		controls = append(controls, fmt.Sprintf("exposure=exposure=%g", a.exposure))
+	}
+	if a.brightness != 0 || a.contrast != 1 || a.saturation != 1 {
+		controls = append(controls, fmt.Sprintf("eq=brightness=%g:contrast=%g:saturation=%g", a.brightness, a.contrast, a.saturation))
+	}
+	if a.temperature != 0 || a.tint != 0 {
+		warm, magenta := a.temperature*0.2, a.tint*0.2
+		controls = append(controls, fmt.Sprintf("colorbalance=rs=%g:gs=%g:bs=%g:rm=%g:gm=%g:bm=%g:rh=%g:gh=%g:bh=%g", warm+magenta, -magenta, -warm, warm+magenta, -magenta, -warm, warm+magenta, -magenta, -warm))
+	}
+	if len(controls) == 0 {
+		parts = append(parts, "[look]null[out]")
+	} else {
+		parts = append(parts, "[look]"+strings.Join(controls, ",")+"[out]")
+	}
+	return strings.Join(parts, ";")
 }
 
 func findImageFilter(filters []imageFilter, name string) (imageFilter, bool) {
@@ -400,6 +487,7 @@ func printImageFilterHelp(w io.Writer) {
 	fmt.Fprintln(w, "Supported formats: JPEG, PNG, and WebP. Without --resize, output preserves the image dimensions.")
 	fmt.Fprintln(w, "Resize presets: square (1080x1080), portrait (1080x1350), story/instagram/facebook-reels (1080x1920), landscape (1920x1080), youtube/facebook-video (1280x720), facebook-feed (1080x1350), facebook-square (1080x1080), facebook-link-preview (1200x630); facebook aliases facebook-reels.")
 	fmt.Fprintln(w, "--format selects jpg, png, or webp. --quality sets JPEG/WebP quality from 1 to 100; PNG is lossless.")
+	fmt.Fprintln(w, "Adjust the look with --strength 0-100, --exposure -2..2, --brightness -1..1, --contrast 0.1..3, --saturation 0..3, --temperature -1..1, and --tint -1..1.")
 	fmt.Fprintln(w, "Use --input-dir <folder> to apply the same filter and resize/format settings to supported images.")
 	fmt.Fprintln(w, "Batch outputs use each input filename plus the selected filter name.")
 	fmt.Fprintln(w, "Use --list to list the available filters.")

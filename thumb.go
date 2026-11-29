@@ -275,6 +275,10 @@ func isThumbPlatform(platform string) bool {
 }
 
 func (thumbTool) Run(args []string, stdout, stderr io.Writer) error {
+	return (thumbTool{}).RunContext(context.Background(), args, stdout, stderr)
+}
+
+func (thumbTool) RunContext(parent context.Context, args []string, stdout, stderr io.Writer) error {
 	if handled, err := runThumbFolderBatch(args, stdout, stderr); handled {
 		return err
 	}
@@ -429,7 +433,7 @@ func (thumbTool) Run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 20*time.Minute)
 	defer cancel()
 	canvas := template.Canvas[*platform]
 	fitted := make([]fittedThumbHeadline, len(headlines))

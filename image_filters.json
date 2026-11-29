@@ -41,7 +41,7 @@
       "id": "masala-glow",
       "description": "Bright, warm food imagery with gentle detail enhancement.",
       "tags": ["food", "warm", "vivid"],
-      "properties": {"exposureEV": 0.15, "contrast": 1.08, "saturation": 1.10, "warmth": 0.12, "texture": 0.10}
+      "properties": {"exposureEV": 0.05, "contrast": 1.05, "saturation": 1.06, "warmth": 0.10, "texture": 0.06}
     },
     {
       "id": "midnight-feast",
@@ -53,13 +53,13 @@
       "id": "cafe-cream",
       "description": "A bright, soft cream tone for cafes and interiors.",
       "tags": ["cafe", "soft", "warm"],
-      "properties": {"exposureEV": 0.25, "contrast": 0.95, "saturation": 0.98, "warmth": 0.06, "texture": 0.00}
+      "properties": {"exposureEV": 0.10, "contrast": 0.97, "saturation": 0.98, "warmth": 0.06, "texture": 0.00}
     },
     {
       "id": "street-food-punch",
       "description": "Punchy color and crisp detail for street food scenes.",
       "tags": ["food", "colorful", "vivid"],
-      "properties": {"exposureEV": 0.10, "contrast": 1.12, "saturation": 1.16, "warmth": 0.02, "texture": 0.15}
+      "properties": {"exposureEV": 0.03, "contrast": 1.08, "saturation": 1.10, "warmth": 0.02, "texture": 0.08}
     },
     {
       "id": "chefs-editorial",
@@ -71,7 +71,7 @@
       "id": "crispy-detail",
       "description": "A sharper, textured look for crisp food details.",
       "tags": ["food", "detail", "texture"],
-      "properties": {"exposureEV": 0.05, "contrast": 1.12, "saturation": 1.04, "warmth": 0.03, "texture": 0.25}
+      "properties": {"exposureEV": 0.00, "contrast": 1.06, "saturation": 1.02, "warmth": 0.03, "texture": 0.10}
     },
     {
       "id": "dessert-velvet",

@@ -102,6 +102,10 @@ func loadMotionCatalog() (motionCatalog, error) {
 }
 
 func (motionTool) Run(args []string, stdout, stderr io.Writer) error {
+	return (motionTool{}).RunContext(context.Background(), args, stdout, stderr)
+}
+
+func (motionTool) RunContext(parent context.Context, args []string, stdout, stderr io.Writer) error {
 	if handled, err := runMotionFolderBatch(args, stdout, stderr); handled {
 		return err
 	}
@@ -232,7 +236,7 @@ func (motionTool) Run(args []string, stdout, stderr io.Writer) error {
 		os.Remove(out)
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 15*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, ffmpeg, argsFF...)
 	cmd.Stderr = stderr

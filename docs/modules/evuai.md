@@ -1,0 +1,40 @@
+# `evuai` planner and Hugging Face fallback
+
+`evuai` sends a natural-language request to OpenAI to select the best matching `evuedit` module and prepare its CLI arguments. It prints the proposed command but never executes it.
+
+## OpenAI setup and usage
+
+Set an OpenAI API key in the environment:
+
+```sh
+export OPENAI_API_KEY="your-openai-api-key"
+evuai "make a warm thumbnail from ./dish.jpg with the headline FRESH OFF THE GRILL"
+```
+
+The planner first sends the query with a compact list of module descriptions. If a module matches, it then sends the query with only that module's function schema. Use `--module evuthumb,evufilters` to restrict the available module choices or `--model <model-id>` to select an OpenAI model. The default model is `OPENAI_MODEL` or `gpt-6.1-terra`.
+
+## Continue a conversation
+
+Pass `--session <name>` to keep a short local history for follow-up requests:
+
+```sh
+evuai --session campaign "make a warm YouTube thumbnail from ./dish.jpg with headline FRESH OFF THE GRILL"
+evuai --session campaign "make that one square and reduce the saturation"
+```
+
+The session keeps up to five recent requests and suggested results. Its JSON file is stored with owner-only permissions in `~/.evuedit/sessions/`. Session data is sent to OpenAI as context on later runs; the planner treats prior commands as suggestions and does not assume they were executed. Without `--session`, each request is stateless. Remove the matching JSON file from that folder to delete a session.
+
+## Hugging Face last-resort inference
+
+If OpenAI selects `none` or returns no module function call, `evuai` falls back to the local `processByHuggingFace` handler. It sends the original request to Hugging Face Inference Providers and prints the model's answer. This route does not receive or return an `evuedit` CLI command.
+
+Enable the fallback by setting `HF_TOKEN` to a Hugging Face token with Inference Providers permission:
+
+```sh
+export HF_TOKEN="hf_your-token"
+evuai --hf-model "openai/gpt-oss-120b:cheapest" "suggest another way to handle this request"
+```
+
+The fallback only runs after module routing finds no matching tool. Its schema is not included in normal OpenAI module-selection requests, keeping routine OpenAI token use unchanged. The default Hugging Face model is `openai/gpt-oss-120b:cheapest`; override it with `--hf-model` or `HF_MODEL`. The request caps output at 512 tokens. Hugging Face usage and billing depend on the selected model and provider.
+
+When `HF_TOKEN` is unset, a no-match result explains how to enable the fallback and exits without a Hugging Face request. Invalid tokens or tokens without inference permission produce an actionable error.

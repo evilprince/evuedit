@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,10 @@ type Tool interface {
 	Name() string
 	Description() string
 	Run(args []string, stdout, stderr io.Writer) error
+}
+
+type ContextTool interface {
+	RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) error
 }
 
 var tools = []Tool{
@@ -39,6 +44,9 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "serve" {
+		return runServer(args[1:], stdout, stderr)
+	}
 	toolName, toolArgs, err := extractTool(args)
 	if err != nil {
 		printUsage(stderr)

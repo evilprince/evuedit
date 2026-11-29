@@ -31,7 +31,7 @@ evuedit --help
 evuai --help
 ```
 
-The `evuai` planner needs an OpenAI API key from the `OPENAI_API_KEY` environment variable. It selects a module, prepares arguments, and prints a suggested `evuedit` command without running it.
+The `evuai` planner needs an OpenAI API key from the `OPENAI_API_KEY` environment variable. It selects a module, prepares arguments, and prints a suggested `evuedit` command without running it. If no module matches, an optional Hugging Face fallback uses `HF_TOKEN` with Inference Providers permission. See the [evuai guide](docs/modules/evuai.md).
 
 ## Install external tools
 

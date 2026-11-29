@@ -78,6 +78,10 @@ func loadAdsCatalog() (adsCatalog, error) {
 }
 
 func (adsTool) Run(args []string, stdout, stderr io.Writer) error {
+	return (adsTool{}).RunContext(context.Background(), args, stdout, stderr)
+}
+
+func (adsTool) RunContext(parent context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("evuads", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	platform := fs.String("platform", "", "ad platform (google)")
@@ -193,7 +197,7 @@ func (adsTool) Run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 	defer cancel()
 	for _, j := range jobs {
 		args := []string{j.input, "-auto-orient", "-resize", fmt.Sprintf("%dx%d^", j.asset.Width, j.asset.Height), "-gravity", "center", "-extent", fmt.Sprintf("%dx%d", j.asset.Width, j.asset.Height), "-colorspace", "sRGB", "-quality", fmt.Sprint(catalog.Output.Quality), j.output}

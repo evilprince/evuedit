@@ -1,0 +1,13 @@
+.git
+.github
+dist
+evuedit-server-data
+node_modules
+npm-debug.log
+*.mp4
+*.mov
+*.mkv
+*.jpg
+*.jpeg
+*.png
+*.webp

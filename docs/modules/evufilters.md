@@ -46,6 +46,19 @@ evuedit --module evufilters \
 
 The equivalent selector is `--tool evufilters`. Use `evuedit --module evufilters --help` to see module help and filter names.
 
+### Adjust strength and color
+
+Filter strength blends the selected effect with the untouched source image. `--strength 0` returns the original look, `--strength 100` applies the full filter, and intermediate values soften the effect. The default is `100`.
+
+```sh
+evuedit --module evufilters --filter masala-glow \
+  --file ./photo.jpg --output photo-soft.jpg \
+  --strength 55 --exposure -0.15 --saturation 0.92 \
+  --temperature 0.10 --tint -0.05
+```
+
+Available image adjustments are `--exposure` (-2 to 2 stops), `--brightness` (-1 to 1), `--contrast` (0.1 to 3), `--saturation` (0 to 3), `--temperature` (-1 cool to 1 warm), and `--tint` (-1 green to 1 magenta). Neutral values are 0 for exposure, brightness, temperature, and tint, and 1 for contrast and saturation. The same controls work with folder and `--filter all` processing. Positive-exposure and sharpening defaults in the built-in looks have also been reduced to limit highlight clipping and edge halos.
+
 ## Resize and convert
 
 Use `--resize` with one of the built-in output dimensions. The image is scaled proportionally to cover the target and center-cropped to the exact dimensions:

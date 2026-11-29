@@ -1,0 +1,205 @@
+# @evaevilp/evuedit-client
+
+Node.js client for the evuedit processing server. It submits media over HTTP, tracks jobs over WebSockets, supports polling and cancellation, and downloads result ZIP files.
+
+Requires Node.js 20 or newer.
+
+Run the WebSocket client tests from this package directory with `npm test` after installing dependencies.
+
+## Install
+
+```sh
+npm install @evaevilp/evuedit-client
+```
+
+Start the server first. See the [server and deployment guide](../../docs/server.md) for local, Docker, and Kubernetes setup. The examples below assume it is listening at `http://127.0.0.1:8080` and that `EVUEDIT_SERVER_TOKEN` contains the same token configured on the server.
+
+## Connect and inspect capabilities
+
+```js
+import { EvueditClient } from '@evaevilp/evuedit-client';
+
+const client = new EvueditClient({
+  baseURL: process.env.EVUEDIT_SERVER_URL ?? 'http://127.0.0.1:8080',
+  token: process.env.EVUEDIT_SERVER_TOKEN
+});
+
+console.log(await client.health());
+
+const { modules } = await client.capabilities();
+for (const module of modules) {
+  console.log(`${module.name}: ${module.description}`);
+  for (const tool of module.tools) console.log(`  ${tool.name}: ${tool.description}`);
+}
+```
+
+The token is sent as a Bearer token in HTTP requests and WebSocket handshakes. Keep it in an environment variable or a secret manager. `health()` reports server and media-tool availability; `capabilities()` returns the modules and tool schemas accepted by the server.
+
+## Plan with a conversation session
+
+`plan()` uses the authenticated WebSocket endpoint and can pass a caller-chosen session name to the server-side `evuai` planner. Set `OPENAI_API_KEY` in the server environment. Reuse the same session name for follow-up requests; use a different name to start a separate conversation.
+
+```js
+const first = await client.plan({
+  session: 'campaign-42',
+  query: 'make a warm YouTube thumbnail from ./dish.jpg with headline FRESH OFF THE GRILL'
+});
+console.log(first.output);
+
+const followUp = await client.plan({
+  session: 'campaign-42',
+  query: 'make that one square and reduce the saturation'
+});
+console.log(followUp.output);
+```
+
+The session history is stored by the server under its data directory with owner-only file permissions. The Node client does not create or infer a session name. Without `session`, each planning request is stateless. This endpoint returns a suggested command; it does not execute it.
+
+## Submit a job
+
+Pass the module name, an `options` object, and uploaded files. For example, submit an image to `evuthumb`:
+
+```js
+const job = await client.submitJob({
+  module: 'evuthumb',
+  files: { file: './dish.jpg' },
+  options: {
+    template: 'street-food',
+    platform: 'youtube',
+    headline: 'FRESH FROM THE GRILL',
+    output: 'thumbnail.jpg'
+  }
+});
+
+console.log(`Queued job ${job.id}`);
+```
+
+File fields must be uploaded through `files`, not supplied as filesystem paths in `options`. A file value can be a path string, `{ path, filename }`, or `{ data: buffer, filename }`:
+
+```js
+import { readFile } from 'node:fs/promises';
+
+const image = await readFile('./dish.jpg');
+const job = await client.submitJob({
+  module: 'evuthumb',
+  files: {
+    file: { data: image, filename: 'dish.jpg' },
+    headlines_file: './headlines.txt'
+  },
+  options: { template: 'street-food', platform: 'youtube' }
+});
+```
+
+The primary input field is `file`. Additional upload fields vary by module and are listed in the capabilities response. The server creates unique output names and does not accept arbitrary server paths. The current API accepts one primary input file per job; folder and batch submission are not supported.
+
+## Follow job progress
+
+`job.watch()` opens a reconnecting WebSocket stream. Attach listeners immediately after submitting to receive subsequent events. Log output is emitted as `progress`; all messages are also emitted as `event`.
+
+```js
+const events = job.watch();
+events.on('open', () => console.log('Connected to job event stream'));
+events.on('progress', (event) => console.log(event.message));
+events.on('completed', (event) => console.log('Job completed', event));
+events.on('failed', (event) => console.error('Job failed', event.message));
+events.on('canceled', () => console.log('Job canceled'));
+events.on('connectionError', (error) => console.error('Event connection:', error));
+```
+
+The stream reconnects automatically and resumes after the last event ID. Close it when you no longer need updates:
+
+```js
+events.close();
+```
+
+You can also poll without opening a WebSocket. `refresh()` returns the latest snapshot, and `wait()` polls until the job reaches `succeeded`, `failed`, or `canceled`:
+
+```js
+const snapshot = await job.wait({ pollInterval: 1000, timeout: 10 * 60 * 1000 });
+if (snapshot.state !== 'succeeded') {
+  throw new Error(snapshot.error ?? `Job ended as ${snapshot.state}`);
+}
+```
+
+`wait()` accepts an optional `AbortSignal`, as do job submission and result download:
+
+```js
+const controller = new AbortController();
+const job = await client.submitJob({
+  module: 'evuthumb',
+  files: { file: './dish.jpg' },
+  options: { template: 'street-food', platform: 'youtube' },
+  signal: controller.signal
+});
+
+// Later, cancel the local wait or an in-progress request:
+controller.abort();
+```
+
+Aborting `wait()` stops the client from polling; it does not cancel server work. Call `job.cancel()` to request cancellation of the queued or running job:
+
+```js
+const snapshot = await job.cancel();
+console.log(snapshot.state, snapshot.cancelRequested);
+```
+
+## Download results
+
+Successful jobs provide a ZIP archive containing their generated files. `downloadResult()` returns a `Buffer`; set `outputPath` to write the archive to disk and receive that path back:
+
+```js
+const zipPath = await job.downloadResult({ outputPath: './dish-results.zip' });
+console.log(`Saved ${zipPath}`);
+```
+
+## Errors
+
+HTTP errors are thrown as `EvueditAPIError`, which includes `status`, `code`, and parsed `body` when the server returns an API error. Network, timeout, file, and abort failures use standard errors.
+
+```js
+import { EvueditAPIError } from '@evaevilp/evuedit-client';
+
+try {
+  const job = await client.submitJob({ /* job details */ });
+  await job.wait();
+} catch (error) {
+  if (error instanceof EvueditAPIError) {
+    console.error(error.status, error.code, error.message);
+  } else {
+    console.error(error);
+  }
+}
+```
+
+## API reference
+
+- `new EvueditClient({ baseURL, token, timeout?, fetchImpl? })`
+- `client.health()` — server and media-tool status.
+- `client.capabilities()` — supported modules and tool schemas.
+- `client.submitJob({ module, options?, files, signal? })` — upload files and queue work; resolves to an `EvueditJob`.
+- `job.refresh()` — fetch the latest job snapshot.
+- `job.watch({ after?, reconnect?, maxReconnectDelay? })` — listen to WebSocket events, reconnecting and replaying from the supplied event ID.
+- `job.wait({ pollInterval?, timeout?, signal? })` — poll until a terminal job state.
+- `job.cancel()` — request cancellation.
+- `job.downloadResult({ outputPath?, signal? })` — return the result ZIP as a `Buffer` or save it and return the path.
+
+Core methods also support an optional Node-style callback. Promise usage is recommended:
+
+```js
+client.submitJob(jobOptions, (error, job) => {
+  if (error) return console.error(error);
+  job.wait((waitError, snapshot) => {
+    if (waitError) return console.error(waitError);
+    console.log(snapshot.state);
+  });
+});
+```
+
+## Publish
+
+```sh
+npm login
+npm publish --access public
+```
+
+The package name uses the `@evaevilp` npm scope.

@@ -27,7 +27,7 @@ func TestImageFilterHelpAndList(t *testing.T) {
 	if err := (imageFilterTool{}).Run([]string{"--list"}, &stdout, &stderr); err != nil {
 		t.Fatalf("list returned error: %v", err)
 	}
-	if !strings.Contains(stdout.String(), "monochrome") || !strings.Contains(stdout.String(), "warm") || !strings.Contains(stdout.String(), "exposureEV=+0.15 contrast=1.08 saturation=1.10") {
+	if !strings.Contains(stdout.String(), "monochrome") || !strings.Contains(stdout.String(), "warm") || !strings.Contains(stdout.String(), "exposureEV=+0.05 contrast=1.05 saturation=1.06") {
 		t.Fatalf("filter list is incomplete: %s", stdout.String())
 	}
 	if !strings.Contains(stdout.String(), "all") {
@@ -123,11 +123,11 @@ func TestImageFilterPropertyCatalogPreservesFoodLooks(t *testing.T) {
 	if !ok || masala.properties == nil {
 		t.Fatalf("masala-glow property definition missing: %+v", masala)
 	}
-	if got := *masala.properties; got != (imageFilterProperties{ExposureEV: 0.15, Contrast: 1.08, Saturation: 1.10, Warmth: 0.12, Texture: 0.10}) {
+	if got := *masala.properties; got != (imageFilterProperties{ExposureEV: 0.05, Contrast: 1.05, Saturation: 1.06, Warmth: 0.10, Texture: 0.06}) {
 		t.Fatalf("masala-glow properties = %+v", got)
 	}
 	graph := masala.graph()
-	for _, expected := range []string{"exposure=exposure=0.15", "eq=contrast=1.08:saturation=1.1", "colorbalance=", "unsharp=5:5:0.1"} {
+	for _, expected := range []string{"exposure=exposure=0.05", "eq=contrast=1.05:saturation=1.06", "colorbalance=", "unsharp=5:5:0.06"} {
 		if !strings.Contains(graph, expected) {
 			t.Errorf("masala-glow graph missing %q: %s", expected, graph)
 		}
@@ -273,7 +273,7 @@ func TestImageFilterToolRunsFFmpegAndDoesNotOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	argText := string(args)
-	for _, expected := range []string{"colorbalance=", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920", "-frames:v", "1", "libwebp", "-quality", "75", output, input} {
+	for _, expected := range []string{"colorbalance=", "scale=1080:1920:force_original_aspect_ratio=increase:flags=bicubic,crop=1080:1920", "-frames:v", "1", "libwebp", "-quality", "75", output, input} {
 		if !strings.Contains(argText, expected) {
 			t.Errorf("FFmpeg arguments missing %q: %s", expected, argText)
 		}

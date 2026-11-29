@@ -1,0 +1,1121 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+const (
+	defaultServerListen = "127.0.0.1:8080"
+	defaultDataDir      = "./evuedit-server-data"
+	defaultMaxUpload    = int64(1024 * 1024 * 1024)
+	jobRetention        = 24 * time.Hour
+)
+
+type serverOptions struct {
+	listen   string
+	dataDir  string
+	token    string
+	maxBytes int64
+}
+
+func runServer(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("evuedit serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	listen := fs.String("listen", defaultServerListen, "HTTP listen address")
+	dataDir := fs.String("data-dir", defaultDataDir, "directory for uploaded files and generated outputs")
+	token := fs.String("token", os.Getenv("EVUEDIT_SERVER_TOKEN"), "bearer token (or set EVUEDIT_SERVER_TOKEN)")
+	maxUpload := fs.Int64("max-upload-bytes", defaultMaxUpload, "maximum total request body size")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	if strings.TrimSpace(*listen) == "" {
+		return errors.New("--listen cannot be empty")
+	}
+	if *maxUpload < 1 {
+		return errors.New("--max-upload-bytes must be positive")
+	}
+	if strings.TrimSpace(*token) == "" {
+		return errors.New("set EVUEDIT_SERVER_TOKEN or pass --token before starting the server")
+	}
+	absDataDir, err := filepath.Abs(*dataDir)
+	if err != nil {
+		return fmt.Errorf("resolve data directory: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Join(absDataDir, "jobs"), 0700); err != nil {
+		return fmt.Errorf("create server data directory: %w", err)
+	}
+	outputDir := filepath.Join(absDataDir, "evueditout")
+	if err := os.MkdirAll(outputDir, 0700); err != nil {
+		return fmt.Errorf("create output directory: %w", err)
+	}
+	if err := os.Setenv("HOME", absDataDir); err != nil {
+		return fmt.Errorf("set server home directory: %w", err)
+	}
+	service := newJobService(serverOptions{listen: *listen, dataDir: absDataDir, token: *token, maxBytes: *maxUpload})
+	service.start()
+
+	server := &http.Server{
+		Addr:              *listen,
+		Handler:           service,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	serverErrors := make(chan error, 1)
+	go func() {
+		fmt.Fprintf(stdout, "evuedit server listening on %s\n", *listen)
+		serverErrors <- server.ListenAndServe()
+	}()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		service.cancelAll()
+		return server.Shutdown(shutdownCtx)
+	case err := <-serverErrors:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}
+
+type jobEvent struct {
+	ID      int64     `json:"id"`
+	JobID   string    `json:"jobId"`
+	Type    string    `json:"type"`
+	At      time.Time `json:"at"`
+	State   string    `json:"state,omitempty"`
+	Message string    `json:"message,omitempty"`
+}
+
+type jobView struct {
+	ID              string     `json:"id"`
+	Module          string     `json:"module"`
+	State           string     `json:"state"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	StartedAt       *time.Time `json:"startedAt,omitempty"`
+	FinishedAt      *time.Time `json:"finishedAt,omitempty"`
+	CancelRequested bool       `json:"cancelRequested,omitempty"`
+	Error           string     `json:"error,omitempty"`
+	ResultFiles     []string   `json:"resultFiles,omitempty"`
+}
+
+type serverJob struct {
+	mu              sync.Mutex
+	id              string
+	module          string
+	state           string
+	createdAt       time.Time
+	startedAt       *time.Time
+	finishedAt      *time.Time
+	cancelRequested bool
+	errMessage      string
+	resultFiles     []string
+	workspace       string
+	ctx             context.Context
+	cancel          context.CancelFunc
+	eventSequence   int64
+	events          []jobEvent
+	subscribers     map[chan jobEvent]struct{}
+}
+
+func newServerJob(parent context.Context, id, module, workspace string) *serverJob {
+	ctx, cancel := context.WithCancel(parent)
+	job := &serverJob{
+		id: id, module: module, state: "queued", createdAt: time.Now().UTC(),
+		workspace: workspace, ctx: ctx, cancel: cancel,
+		subscribers: make(map[chan jobEvent]struct{}),
+	}
+	job.publishLocked("queued", "Job accepted", "queued")
+	return job
+}
+
+func (j *serverJob) publishLocked(eventType, message, state string) {
+	j.eventSequence++
+	event := jobEvent{ID: j.eventSequence, JobID: j.id, Type: eventType, At: time.Now().UTC(), State: state, Message: message}
+	j.events = append(j.events, event)
+	if len(j.events) > 128 {
+		j.events = append([]jobEvent(nil), j.events[len(j.events)-128:]...)
+	}
+	for subscriber := range j.subscribers {
+		select {
+		case subscriber <- event:
+		default:
+			select {
+			case <-subscriber:
+			default:
+			}
+			select {
+			case subscriber <- event:
+			default:
+			}
+		}
+	}
+}
+
+func (j *serverJob) publish(eventType, message string) {
+	j.mu.Lock()
+	j.publishLocked(eventType, message, j.state)
+	j.mu.Unlock()
+}
+
+func (j *serverJob) setState(state, message string) {
+	j.mu.Lock()
+	j.state = state
+	if state == "running" {
+		now := time.Now().UTC()
+		j.startedAt = &now
+	}
+	if state == "succeeded" || state == "failed" || state == "canceled" {
+		now := time.Now().UTC()
+		j.finishedAt = &now
+	}
+	j.publishLocked(state, message, state)
+	j.mu.Unlock()
+}
+
+func (j *serverJob) snapshot() jobView {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return jobView{
+		ID: j.id, Module: j.module, State: j.state, CreatedAt: j.createdAt,
+		StartedAt: j.startedAt, FinishedAt: j.finishedAt, CancelRequested: j.cancelRequested,
+		Error: j.errMessage, ResultFiles: append([]string(nil), j.resultFiles...),
+	}
+}
+
+func (j *serverJob) requestCancel() (string, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.state == "succeeded" || j.state == "failed" || j.state == "canceled" {
+		return j.state, false
+	}
+	j.cancelRequested = true
+	j.cancel()
+	j.publishLocked("cancel_requested", "Cancellation requested", j.state)
+	return j.state, true
+}
+
+func (j *serverJob) begin() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.cancelRequested || j.ctx.Err() != nil {
+		j.state = "canceled"
+		now := time.Now().UTC()
+		j.finishedAt = &now
+		j.publishLocked("canceled", "Job canceled before processing", "canceled")
+		return false
+	}
+	j.state = "running"
+	now := time.Now().UTC()
+	j.startedAt = &now
+	j.publishLocked("running", "Processing started", "running")
+	return true
+}
+
+func (j *serverJob) setError(message string) {
+	j.mu.Lock()
+	j.errMessage = message
+	j.mu.Unlock()
+}
+
+func (j *serverJob) setResults(names []string) {
+	j.mu.Lock()
+	j.resultFiles = append([]string(nil), names...)
+	j.mu.Unlock()
+}
+
+func (j *serverJob) subscribe(after int64) ([]jobEvent, chan jobEvent, func()) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	ch := make(chan jobEvent, 64)
+	j.subscribers[ch] = struct{}{}
+	var replay []jobEvent
+	for _, event := range j.events {
+		if event.ID > after {
+			replay = append(replay, event)
+		}
+	}
+	return replay, ch, func() {
+		j.mu.Lock()
+		delete(j.subscribers, ch)
+		close(ch)
+		j.mu.Unlock()
+	}
+}
+
+type jobService struct {
+	options   serverOptions
+	outputDir string
+	tools     map[string]Tool
+	modules   map[string]plannerTool
+	queue     chan *serverJob
+	rootCtx   context.Context
+	cancel    context.CancelFunc
+	mu        sync.RWMutex
+	plannerMu sync.Mutex
+	jobs      map[string]*serverJob
+}
+
+func newJobService(options serverOptions) *jobService {
+	ctx, cancel := context.WithCancel(context.Background())
+	toolMap := make(map[string]Tool, len(tools))
+	for _, tool := range tools {
+		toolMap[tool.Name()] = tool
+	}
+	service := &jobService{
+		options:   options,
+		outputDir: filepath.Join(options.dataDir, "evueditout"),
+		tools:     toolMap, modules: make(map[string]plannerTool),
+		queue: make(chan *serverJob, 32), rootCtx: ctx, cancel: cancel,
+		jobs: make(map[string]*serverJob),
+	}
+	for _, module := range plannerModules {
+		definitions, err := loadPlannerTools(module.Name)
+		if err == nil && len(definitions) > 0 {
+			service.modules[module.Name] = definitions[0]
+		}
+	}
+	return service
+}
+
+func (s *jobService) start() {
+	go s.worker()
+	go s.cleanupLoop()
+}
+
+func (s *jobService) cancelAll() {
+	s.cancel()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, job := range s.jobs {
+		job.requestCancel()
+	}
+}
+
+func (s *jobService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/healthz" {
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+		return
+	}
+	if !strings.HasPrefix(r.URL.Path, "/v1/") {
+		writeAPIError(w, http.StatusNotFound, "not_found", "route not found")
+		return
+	}
+	if !s.authorized(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "valid bearer token required")
+		return
+	}
+	switch r.URL.Path {
+	case "/v1/health":
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "dependencies": dependencyStatus()})
+	case "/v1/capabilities":
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+			return
+		}
+		s.capabilities(w)
+	case "/v1/jobs":
+		if r.Method != http.MethodPost {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
+			return
+		}
+		s.submit(w, r)
+	case "/v1/agent":
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use a WebSocket connection")
+			return
+		}
+		s.planAgent(w, r)
+	default:
+		s.routeJob(w, r)
+	}
+}
+
+func (s *jobService) authorized(r *http.Request) bool {
+	const prefix = "Bearer "
+	header := r.Header.Get("Authorization")
+	if !strings.HasPrefix(header, prefix) {
+		return false
+	}
+	provided := strings.TrimSpace(strings.TrimPrefix(header, prefix))
+	return len(provided) == len(s.options.token) && subtle.ConstantTimeCompare([]byte(provided), []byte(s.options.token)) == 1
+}
+
+func (s *jobService) capabilities(w http.ResponseWriter) {
+	type moduleCapability struct {
+		Name        string        `json:"name"`
+		Description string        `json:"description"`
+		Tools       []plannerTool `json:"tools"`
+	}
+	capabilities := make([]moduleCapability, 0, len(plannerModules))
+	for _, module := range plannerModules {
+		definitions, err := loadPlannerTools(module.Name)
+		if err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "capabilities_error", err.Error())
+			return
+		}
+		capabilities = append(capabilities, moduleCapability{Name: module.Name, Description: module.Description, Tools: definitions})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"apiVersion": "v1", "modules": capabilities})
+}
+
+type agentPlanRequest struct {
+	Type      string `json:"type"`
+	RequestID string `json:"requestId"`
+	Query     string `json:"query"`
+	Session   string `json:"session,omitempty"`
+	Modules   string `json:"modules,omitempty"`
+	Model     string `json:"model,omitempty"`
+}
+
+func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
+	connection, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer connection.Close(websocket.StatusNormalClosure, "")
+	connection.SetReadLimit(1 << 20)
+	ctx := r.Context()
+	_, data, err := connection.Read(ctx)
+	if err != nil {
+		return
+	}
+	var request agentPlanRequest
+	if err := json.Unmarshal(data, &request); err != nil {
+		_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.error", "error": "message must be a JSON plan request"})
+		return
+	}
+	if request.Type != "plan" || strings.TrimSpace(request.RequestID) == "" || strings.TrimSpace(request.Query) == "" {
+		_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.error", "requestId": request.RequestID, "error": "type=plan, requestId, and query are required"})
+		return
+	}
+	args := make([]string, 0, 8)
+	if request.Session != "" {
+		args = append(args, "--session", request.Session)
+	}
+	if request.Modules != "" {
+		args = append(args, "--module", request.Modules)
+	}
+	if request.Model != "" {
+		args = append(args, "--model", request.Model)
+	}
+	args = append(args, "--query", request.Query)
+	var output, diagnostics bytes.Buffer
+	// Session files are shared by requests using the same name. Serialize planner
+	// turns so concurrent requests cannot overwrite each other's history.
+	s.plannerMu.Lock()
+	planErr := runEvuai(args, &output, &diagnostics)
+	s.plannerMu.Unlock()
+	if planErr != nil {
+		message := planErr.Error()
+		if diagnostics.Len() > 0 {
+			message += ": " + strings.TrimSpace(diagnostics.String())
+		}
+		_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.error", "requestId": request.RequestID, "error": message})
+		return
+	}
+	_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.result", "requestId": request.RequestID, "output": output.String()})
+}
+
+func writeAgentMessage(ctx context.Context, connection *websocket.Conn, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return connection.Write(writeCtx, websocket.MessageText, data)
+}
+
+func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength > s.options.maxBytes {
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "upload_too_large", "request exceeds configured upload limit")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, s.options.maxBytes)
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		writeAPIError(w, http.StatusUnsupportedMediaType, "invalid_content_type", "submit jobs as multipart/form-data")
+		return
+	}
+	reader, err := r.MultipartReader()
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_multipart", err.Error())
+		return
+	}
+	id, err := newJobID()
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "job_id_error", "could not create job id")
+		return
+	}
+	workspace := filepath.Join(s.options.dataDir, "jobs", id)
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "storage_error", "could not create job workspace")
+		return
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			os.RemoveAll(workspace)
+		}
+	}()
+	module := ""
+	moduleSeen := false
+	optionsJSON := "{}"
+	optionsSeen := false
+	uploads := make(map[string]string)
+	for partCount := 0; ; partCount++ {
+		part, partErr := reader.NextPart()
+		if errors.Is(partErr, io.EOF) {
+			break
+		}
+		if partErr != nil {
+			writeAPIError(w, http.StatusBadRequest, "invalid_multipart", partErr.Error())
+			return
+		}
+		if partCount >= 16 {
+			part.Close()
+			writeAPIError(w, http.StatusBadRequest, "too_many_parts", "a job may contain at most 16 multipart fields")
+			return
+		}
+		field := part.FormName()
+		if part.FileName() == "" {
+			value, readErr := io.ReadAll(io.LimitReader(part, 1<<20+1))
+			part.Close()
+			if readErr != nil || len(value) > 1<<20 {
+				writeAPIError(w, http.StatusBadRequest, "field_too_large", "multipart text fields are limited to 1 MiB")
+				return
+			}
+			switch field {
+			case "module":
+				if moduleSeen {
+					writeAPIError(w, http.StatusBadRequest, "duplicate_field", "module may be provided once")
+					return
+				}
+				moduleSeen = true
+				module = strings.TrimSpace(string(value))
+			case "options":
+				if optionsSeen {
+					writeAPIError(w, http.StatusBadRequest, "duplicate_field", "options may be provided once")
+					return
+				}
+				optionsSeen = true
+				optionsJSON = string(value)
+			default:
+				writeAPIError(w, http.StatusBadRequest, "unknown_field", fmt.Sprintf("unknown multipart field %q", field))
+				return
+			}
+			continue
+		}
+		if _, duplicate := uploads[field]; duplicate {
+			part.Close()
+			writeAPIError(w, http.StatusBadRequest, "duplicate_file", fmt.Sprintf("file field %q may be uploaded once", field))
+			return
+		}
+		if !isUploadOption(field) {
+			part.Close()
+			writeAPIError(w, http.StatusBadRequest, "unknown_file_field", fmt.Sprintf("file field %q is not supported for module %q", field, module))
+			return
+		}
+		filename := filepath.Base(part.FileName())
+		ext := strings.ToLower(filepath.Ext(filename))
+		if len(ext) > 12 || strings.ContainsAny(ext, `/\\`) {
+			part.Close()
+			writeAPIError(w, http.StatusBadRequest, "invalid_filename", "uploaded file extension is invalid")
+			return
+		}
+		target := filepath.Join(workspace, id+"-"+field+ext)
+		file, createErr := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if createErr != nil {
+			part.Close()
+			writeAPIError(w, http.StatusInternalServerError, "storage_error", "could not store uploaded file")
+			return
+		}
+		_, copyErr := io.Copy(file, part)
+		closeErr := file.Close()
+		part.Close()
+		if copyErr != nil || closeErr != nil {
+			writeAPIError(w, http.StatusBadRequest, "upload_error", "could not read uploaded file")
+			return
+		}
+		uploads[field] = target
+	}
+	if module == "" {
+		writeAPIError(w, http.StatusBadRequest, "missing_module", "multipart field module is required")
+		return
+	}
+	_, exists := s.tools[module]
+	if !exists || s.modules[module].Name == "" {
+		writeAPIError(w, http.StatusBadRequest, "unknown_module", fmt.Sprintf("unknown module %q", module))
+		return
+	}
+	for field := range uploads {
+		if !allowedUploadField(module, field, s.modules) {
+			writeAPIError(w, http.StatusBadRequest, "unknown_file_field", fmt.Sprintf("file field %q is not supported for module %q", field, module))
+			return
+		}
+	}
+	if _, ok := uploads["file"]; !ok {
+		writeAPIError(w, http.StatusBadRequest, "missing_file", "upload the primary input using the file field")
+		return
+	}
+	var options map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(optionsJSON), &options); err != nil || options == nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_options", "options must be a JSON object")
+		return
+	}
+	toolArgs, err := buildJobArgs(module, options, uploads, s.modules[module], s.outputDir, id)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_options", err.Error())
+		return
+	}
+	job := newServerJob(s.rootCtx, id, module, workspace)
+	optionsData, err := json.Marshal(map[string][]string{"args": toolArgs})
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "options_error", "could not encode validated job options")
+		return
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "options.json"), optionsData, 0600); err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "storage_error", "could not save job options")
+		return
+	}
+	s.mu.Lock()
+	s.jobs[id] = job
+	s.mu.Unlock()
+	select {
+	case s.queue <- job:
+		cleanup = false
+		writeJSON(w, http.StatusAccepted, job.snapshot())
+	default:
+		s.mu.Lock()
+		delete(s.jobs, id)
+		s.mu.Unlock()
+		writeAPIError(w, http.StatusServiceUnavailable, "queue_full", "job queue is full; retry later")
+	}
+}
+
+func allowedUploadField(module, field string, schemas map[string]plannerTool) bool {
+	if field != "file" && field != "logo" && field != "compare_file" && field != "foreground" && field != "headlines_file" && field != "profile_lut" {
+		return false
+	}
+	definition := schemas[module]
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if json.Unmarshal(definition.Parameters, &schema) != nil {
+		return false
+	}
+	_, ok := schema.Properties[field]
+	return ok
+}
+
+func buildJobArgs(module string, options map[string]json.RawMessage, uploads map[string]string, definition plannerTool, outputDir, jobID string) ([]string, error) {
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(definition.Parameters, &schema); err != nil {
+		return nil, fmt.Errorf("invalid embedded tool schema: %w", err)
+	}
+	for key := range options {
+		if _, ok := schema.Properties[key]; !ok {
+			return nil, fmt.Errorf("option %q is not supported by module %q", key, module)
+		}
+		if isUploadOption(key) && !bytes.Equal(bytes.TrimSpace(options[key]), []byte("null")) {
+			return nil, fmt.Errorf("%q must be supplied as a multipart file upload, not as an option path", key)
+		}
+		if key == "input_dir" && !bytes.Equal(bytes.TrimSpace(options[key]), []byte("null")) {
+			return nil, errors.New("folder uploads are not available yet; submit one file per job")
+		}
+		if key == "output_dir" && !bytes.Equal(bytes.TrimSpace(options[key]), []byte("null")) {
+			return nil, errors.New("output_dir is managed by the server")
+		}
+	}
+	for field, localPath := range uploads {
+		if _, ok := schema.Properties[field]; !ok {
+			return nil, fmt.Errorf("file field %q is not supported by module %q", field, module)
+		}
+		_ = localPath
+	}
+	if _, ok := uploads["file"]; !ok {
+		return nil, errors.New("file upload is required")
+	}
+	properties := make([]string, 0, len(options)+len(uploads)+2)
+	for key := range options {
+		properties = append(properties, key)
+	}
+	for key := range uploads {
+		properties = append(properties, key)
+	}
+	if _, hasOutput := schema.Properties["output"]; hasOutput {
+		if raw, exists := options["output"]; !exists || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			ext := filepath.Ext(uploads["file"])
+			if formatRaw := options["format"]; len(formatRaw) > 0 {
+				var format string
+				_ = json.Unmarshal(formatRaw, &format)
+				switch strings.ToLower(format) {
+				case "jpg", "jpeg":
+					ext = ".jpg"
+				case "png":
+					ext = ".png"
+				case "webp":
+					ext = ".webp"
+				}
+			}
+			if module == "preset" || module == "evumotion" {
+				ext = ".mp4"
+			} else if module == "evuthumb" {
+				ext = ".jpg"
+			}
+			if ext == "" {
+				ext = ".jpg"
+			}
+			options["output"], _ = json.Marshal("output" + ext)
+			properties = append(properties, "output")
+		}
+	}
+	if _, hasOutDir := schema.Properties["output_dir"]; hasOutDir {
+		options["output_dir"], _ = json.Marshal(outputDir)
+		properties = append(properties, "output_dir")
+	}
+	sort.Strings(properties)
+	args := make([]string, 0, len(properties)*2)
+	seen := make(map[string]bool, len(properties))
+	for _, key := range properties {
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		raw, hasOption := options[key]
+		if filePath, hasFile := uploads[key]; hasFile {
+			raw, _ = json.Marshal(filePath)
+			hasOption = true
+		}
+		if !hasOption || len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			continue
+		}
+		var value any
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if err := decoder.Decode(&value); err != nil {
+			return nil, fmt.Errorf("option %q is not valid JSON", key)
+		}
+		flag := "--" + strings.ReplaceAll(key, "_", "-")
+		switch typed := value.(type) {
+		case string:
+			if key == "output" {
+				if filepath.Base(typed) != typed || typed == "." || typed == ".." || strings.ContainsAny(typed, `/\\`) {
+					return nil, errors.New("output must be a filename only")
+				}
+				typed = jobID + "-" + typed
+			}
+			args = append(args, flag, typed)
+		case bool:
+			args = append(args, flag+"="+strconv.FormatBool(typed))
+		case json.Number:
+			args = append(args, flag, typed.String())
+		default:
+			return nil, fmt.Errorf("option %q must be a string, number, boolean, or null", key)
+		}
+	}
+	return args, nil
+}
+
+func isUploadOption(name string) bool {
+	switch name {
+	case "file", "logo", "compare_file", "foreground", "headlines_file", "profile_lut":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *jobService) routeJob(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) < 3 || parts[0] != "v1" || parts[1] != "jobs" || parts[2] == "" {
+		writeAPIError(w, http.StatusNotFound, "not_found", "route not found")
+		return
+	}
+	job := s.getJob(parts[2])
+	if job == nil {
+		writeAPIError(w, http.StatusNotFound, "job_not_found", "job does not exist or has expired")
+		return
+	}
+	if len(parts) == 3 {
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, http.StatusOK, job.snapshot())
+		case http.MethodDelete:
+			state, requested := job.requestCancel()
+			if !requested {
+				writeAPIError(w, http.StatusConflict, "job_finished", "job is already terminal: "+state)
+				return
+			}
+			writeJSON(w, http.StatusAccepted, job.snapshot())
+		default:
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET or DELETE")
+		}
+		return
+	}
+	if len(parts) != 4 {
+		writeAPIError(w, http.StatusNotFound, "not_found", "route not found")
+		return
+	}
+	switch parts[3] {
+	case "events":
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+			return
+		}
+		s.streamEvents(w, r, job)
+	case "result":
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+			return
+		}
+		s.writeResult(w, job)
+	default:
+		writeAPIError(w, http.StatusNotFound, "not_found", "route not found")
+	}
+}
+
+func (s *jobService) getJob(id string) *serverJob {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.jobs[id]
+}
+
+func (s *jobService) streamEvents(w http.ResponseWriter, r *http.Request, job *serverJob) {
+	after := int64(0)
+	if value := r.URL.Query().Get("after"); value != "" {
+		parsed, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || parsed < 0 {
+			writeAPIError(w, http.StatusBadRequest, "invalid_event_id", "after must be a non-negative event id")
+			return
+		}
+		after = parsed
+	}
+	connection, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer connection.Close(websocket.StatusNormalClosure, "")
+	replay, events, unsubscribe := job.subscribe(after)
+	defer unsubscribe()
+	ctx := r.Context()
+	lastID := after
+	for _, event := range replay {
+		if err := writeWebSocketEvent(ctx, connection, event); err != nil {
+			return
+		}
+		lastID = event.ID
+	}
+	readErrors := make(chan error, 1)
+	go func() {
+		for {
+			_, _, readErr := connection.Read(ctx)
+			if readErr != nil {
+				readErrors <- readErr
+				return
+			}
+		}
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-readErrors:
+			return
+		case event, ok := <-events:
+			if !ok {
+				return
+			}
+			if event.ID <= lastID {
+				continue
+			}
+			if err := writeWebSocketEvent(ctx, connection, event); err != nil {
+				return
+			}
+			lastID = event.ID
+		case <-time.After(30 * time.Second):
+			if err := connection.Ping(ctx); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func writeWebSocketEvent(ctx context.Context, connection *websocket.Conn, event jobEvent) error {
+	data, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return connection.Write(writeCtx, websocket.MessageText, data)
+}
+
+func (s *jobService) writeResult(w http.ResponseWriter, job *serverJob) {
+	view := job.snapshot()
+	if view.State != "succeeded" {
+		writeAPIError(w, http.StatusConflict, "result_not_ready", "job has not completed successfully")
+		return
+	}
+	if len(view.ResultFiles) == 0 {
+		writeAPIError(w, http.StatusNotFound, "result_missing", "job produced no result files")
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "evuedit-job-" + job.id + ".zip"}))
+	zipWriter := zip.NewWriter(w)
+	for _, name := range view.ResultFiles {
+		if filepath.Base(name) != name {
+			zipWriter.Close()
+			return
+		}
+		file, err := os.Open(filepath.Join(s.outputDir, name))
+		if err != nil {
+			zipWriter.Close()
+			return
+		}
+		entry, err := zipWriter.Create(name)
+		if err == nil {
+			_, err = io.Copy(entry, file)
+		}
+		file.Close()
+		if err != nil {
+			zipWriter.Close()
+			return
+		}
+	}
+	_ = zipWriter.Close()
+}
+
+func (s *jobService) worker() {
+	for {
+		select {
+		case <-s.rootCtx.Done():
+			return
+		case job := <-s.queue:
+			if !job.begin() {
+				continue
+			}
+			s.runJob(job)
+		}
+	}
+}
+
+func (s *jobService) runJob(job *serverJob) {
+	tool := s.tools[job.module]
+	contextTool, ok := tool.(ContextTool)
+	if !ok {
+		job.setError("module does not support context-aware execution")
+		job.setState("failed", "Module execution is unavailable")
+		return
+	}
+	args, err := s.readJobArgs(job)
+	if err != nil {
+		job.setError(err.Error())
+		job.setState("failed", err.Error())
+		return
+	}
+	before := outputFileSet(s.outputDir)
+	stdout := jobEventWriter{job: job, eventType: "log"}
+	stderr := jobEventWriter{job: job, eventType: "log"}
+	err = contextTool.RunContext(job.ctx, args, stdout, stderr)
+	created := newOutputFiles(s.outputDir, before)
+	if job.ctx.Err() != nil {
+		removeOutputFiles(s.outputDir, created)
+		job.setError("job canceled")
+		job.setState("canceled", "Job canceled")
+		return
+	}
+	if err != nil {
+		removeOutputFiles(s.outputDir, created)
+		job.setError(err.Error())
+		job.setState("failed", err.Error())
+		return
+	}
+	if len(created) == 0 {
+		job.setError("module completed without producing a result file")
+		job.setState("failed", job.snapshot().Error)
+		return
+	}
+	job.setResults(created)
+	job.setState("succeeded", "Job completed")
+}
+
+func (s *jobService) readJobArgs(job *serverJob) ([]string, error) {
+	optionsPath := filepath.Join(job.workspace, "options.json")
+	data, err := os.ReadFile(optionsPath)
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Args []string `json:"args"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil, err
+	}
+	return payload.Args, nil
+}
+
+type jobEventWriter struct {
+	job       *serverJob
+	eventType string
+}
+
+func (w jobEventWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	message := strings.TrimSpace(string(p))
+	if len(message) > 4096 {
+		message = message[:4096]
+	}
+	if message != "" {
+		w.job.publish(w.eventType, message)
+	}
+	return len(p), nil
+}
+
+func (s *jobService) cleanupLoop() {
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.rootCtx.Done():
+			return
+		case now := <-ticker.C:
+			s.mu.Lock()
+			for id, job := range s.jobs {
+				view := job.snapshot()
+				if view.FinishedAt == nil || now.Sub(*view.FinishedAt) < jobRetention {
+					continue
+				}
+				for _, name := range view.ResultFiles {
+					_ = os.Remove(filepath.Join(s.outputDir, name))
+				}
+				_ = os.RemoveAll(job.workspace)
+				delete(s.jobs, id)
+			}
+			s.mu.Unlock()
+		}
+	}
+}
+
+func outputFileSet(dir string) map[string]bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return map[string]bool{}
+	}
+	result := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err == nil && info.Mode().IsRegular() {
+			result[entry.Name()] = true
+		}
+	}
+	return result
+}
+
+func newOutputFiles(dir string, before map[string]bool) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		if before[entry.Name()] {
+			continue
+		}
+		info, err := entry.Info()
+		if err == nil && info.Mode().IsRegular() {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func removeOutputFiles(dir string, names []string) {
+	for _, name := range names {
+		if filepath.Base(name) == name {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
+}
+
+func dependencyStatus() map[string]bool {
+	_, ffmpeg := lookupPath("ffmpeg")
+	_, ffprobe := lookupPath("ffprobe")
+	_, magick := lookupPath("magick")
+	if !magick {
+		_, magick = lookupPath("convert")
+	}
+	return map[string]bool{"ffmpeg": ffmpeg, "ffprobe": ffprobe, "imagemagick": magick}
+}
+
+func lookupPath(name string) (string, bool) {
+	path, err := exec.LookPath(name)
+	return path, err == nil
+}
+
+func newJobID() (string, error) {
+	var data [16]byte
+	if _, err := rand.Read(data[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(data[:]), nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeAPIError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
+}

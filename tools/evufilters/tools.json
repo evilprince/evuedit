@@ -88,6 +88,36 @@
           "description": "Optional JPEG/WebP quality from 1 to 100; null uses the default. Do not set for PNG.",
           "minimum": 1,
           "maximum": 100
+        },
+        "strength": {
+          "type": ["number", "null"],
+          "description": "Optional preset strength from 0 (original image) to 100 (full filter).",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "exposure": {
+          "type": ["number", "null"],
+          "description": "Optional exposure adjustment in stops, from -2 to 2."
+        },
+        "brightness": {
+          "type": ["number", "null"],
+          "description": "Optional brightness adjustment from -1 to 1."
+        },
+        "contrast": {
+          "type": ["number", "null"],
+          "description": "Optional contrast multiplier from 0.1 to 3."
+        },
+        "saturation": {
+          "type": ["number", "null"],
+          "description": "Optional color saturation multiplier from 0 to 3."
+        },
+        "temperature": {
+          "type": ["number", "null"],
+          "description": "Optional cool-to-warm color control from -1 to 1."
+        },
+        "tint": {
+          "type": ["number", "null"],
+          "description": "Optional green-to-magenta color control from -1 to 1."
         }
       },
       "required": [
@@ -97,7 +127,14 @@
         "output",
         "resize",
         "format",
-        "quality"
+        "quality",
+        "strength",
+        "exposure",
+        "brightness",
+        "contrast",
+        "saturation",
+        "temperature",
+        "tint"
       ],
       "additionalProperties": false
     },
