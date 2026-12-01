@@ -18,13 +18,14 @@ curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/ins
 
 The installer selects the matching platform build, verifies its checksum, installs `evuedit` and `evuai` to `~/.local/bin`, creates `~/evueditout`, and adds the install directory to the detected shell's startup file. Open a new terminal after installation to use the commands by name. If FFmpeg or ImageMagick is missing, it offers to install each through your system package manager. Go is needed only for building from source. See [INSTALL.md](INSTALL.md) for version selection, dependency installation options, source installation, and release publishing.
 
-The prebuilt CLI still uses external media tools: FFmpeg (`ffmpeg` and `ffprobe`) for video presets, image filters, and animated videos, and ImageMagick (`magick`) for thumbnails.
+The prebuilt CLI still uses external media tools: FFmpeg (`ffmpeg` and `ffprobe`) for video presets, image filters, and animated videos, and ImageMagick (`magick`) for thumbnails. The optional `evubgrm` module uses a local Python/rembg runtime and model installed with `scripts/install-evubgrm.sh`.
 
 ## Requirements
 
 - Linux or macOS
 - FFmpeg available on `PATH` (`ffmpeg` and `ffprobe` commands)
 - ImageMagick available on `PATH` (needed for `evuthumb`)
+- Python 3.11–3.13 plus the local rembg runtime/model (needed for `evubgrm`; install with `./scripts/install-evubgrm.sh`)
 - Go 1.22 or later only when building from source
 
 ## Build from source
@@ -33,7 +34,7 @@ The prebuilt CLI still uses external media tools: FFmpeg (`ffmpeg` and `ffprobe`
 go build -o evuedit .
 ```
 
-Run `./scripts/install.sh` to build and install `evuedit` and `evuai` to `~/.local/bin`. The installer also creates `~/evueditout` and can offer to install FFmpeg and ImageMagick if missing. Use `--with-ffmpeg` or `--with-imagemagick` to install either dependency directly, or the corresponding `--without-*` option to skip it. Separate helpers are available at `./scripts/install-ffmpeg.sh` and `./scripts/install-imagemagick.sh`. These package installers do not install Homebrew itself. Ensure `~/.local/bin` is on your `PATH`. To build for another supported OS/architecture, set Go's `GOOS` and `GOARCH` before running `go build` (for example, `GOOS=linux GOARCH=amd64 go build -o evuedit-linux-amd64 .`).
+Run `./scripts/install.sh` to build and install `evuedit` and `evuai` to `~/.local/bin`. The installer also creates `~/evueditout` and can offer to install FFmpeg and ImageMagick if missing. Use `--with-ffmpeg` or `--with-imagemagick` to install either dependency directly, or the corresponding `--without-*` option to skip it. Separate helpers are available at `./scripts/install-ffmpeg.sh`, `./scripts/install-imagemagick.sh`, and `./scripts/install-evubgrm.sh` (the latter installs a local Python runtime and downloads the background-removal model). These package installers do not install Homebrew itself. Ensure `~/.local/bin` is on your `PATH`. To build for another supported OS/architecture, set Go's `GOOS` and `GOARCH` before running `go build` (for example, `GOOS=linux GOARCH=amd64 go build -o evuedit-linux-amd64 .`).
 
 ## Apply a color preset
 
@@ -96,6 +97,12 @@ Generate campaign image variants with `evuedit --module evuads --platform google
 
 The CLI reports errors for missing or unsupported options, unknown presets, landscape or square input, unavailable input/output paths, an output filename that is not MP4, an existing output file, missing profile LUT, or missing/failed FFmpeg/ffprobe. FFmpeg's diagnostic output is passed through to the terminal.
 
+## Remove image backgrounds
+
+Install the local inference runtime and default model with `./scripts/install-evubgrm.sh` from a source checkout, or `curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-evubgrm.sh | sh` after installing a release. Then create a transparent PNG with `evuedit --module evubgrm --file ./product.jpg --output product-cutout.png`. The module also supports non-recursive folders; see the [background remover guide](docs/modules/evubgrm.md) for model, edge-refinement, and setup details.
+
+The `evuai` module selector includes `evubgrm`; for example, `evuai "remove the background from ./product.jpg"` suggests the corresponding CLI arguments and command. `evuai` prepares the command but does not execute it.
+
 ## Adding another tool
 
 New editing features should be implemented as separate tools. Implement the `Tool` interface (`Name`, `Description`, and `Run`) and register the tool in `main.go`. Define that tool's flags in its own `Run` method using a dedicated `flag.FlagSet`. This keeps options such as trim ranges or resize dimensions scoped to the tool that uses them, while preserving the shared `evuedit --tool <name> ...` interface.
@@ -103,6 +110,8 @@ New editing features should be implemented as separate tools. Implement the `Too
 OpenAI function tool schemas for using a model to prepare CLI arguments are in [`tools/`](tools/README.md), with one strict `tools.json` per module. They describe parameters only; map the returned values to CLI flags and execute `evuedit` separately.
 
 Build the planner as a separate executable with `go build -o evuai .`. Set `OPENAI_API_KEY`, then ask for a suggested command with `./evuai "make a warm thumbnail from ./dish.jpg with the headline FRESH OFF THE GRILL"`. First, it sends the query with descriptions of the modules so the model can choose one. Then it sends the query again with only that module's tool schema to produce CLI arguments. Use `--session <name>` to preserve a short local context for follow-up requests. Limit module choices with `--module evuthumb,evufilters`, or select a model with `--model <model>` (the default is `OPENAI_MODEL` or `gpt-6.1-terra`). `evuai` prints the selected tool arguments and a suggested shell command; it never runs the command. When no module fits, it can use Hugging Face as a low-priority fallback if `HF_TOKEN` is set; see the [evuai guide](docs/modules/evuai.md).
+
+To check module routing against OpenAI, run `./scripts/test-evuai-modules.sh ./evuai` after setting `OPENAI_API_KEY`. The script makes 12 API requests across six representative prompts and does not execute suggested commands.
 
 ## Tests
 
@@ -114,7 +123,7 @@ Create a silent, template-driven vertical video from a still image and headline 
 
 ## Folder batch processing
 
-Image and video modules accept `--input-dir` to apply the same filter, preset, or template to every supported file directly in a folder. For example, `evuedit --module evufilters --filter masala-glow --input-dir ./photos --output photos.jpg`. Inputs are sorted, subfolders are not traversed, unsupported files are reported, output collisions are checked before processing, and per-file failures do not stop the rest of the batch. See the individual module guides for accepted formats and output names.
+Image and video modules accept `--input-dir` to apply the same filter, preset, template, or background removal to supported files directly in a folder. For example, `evuedit --module evufilters --filter masala-glow --input-dir ./photos --output photos.jpg` or `evuedit --module evubgrm --input-dir ./photos`. Inputs are sorted, subfolders are not traversed, output collisions are checked before processing, and per-file failures are reported. See the individual module guides for accepted formats and output names.
 
 ## Processing server and Node.js client
 

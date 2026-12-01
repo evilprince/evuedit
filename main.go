@@ -24,6 +24,7 @@ type ContextTool interface {
 var tools = []Tool{
 	presetTool{},
 	imageFilterTool{},
+	backgroundRemovalTool{},
 	thumbTool{},
 	motionTool{},
 	adsTool{},

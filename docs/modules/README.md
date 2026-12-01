@@ -16,6 +16,7 @@ Every module guide should describe:
 - [evuai](evuai.md) — choose an `evuedit` module from a natural-language request and prepare CLI arguments, with Hugging Face as a last-resort inference fallback.
 - [preset](preset.md) — apply a color preset to portrait YouTube Shorts, Instagram Reels, or Facebook Reels footage and discover presets by use-case tags.
 - [evufilters](evufilters.md) — apply JSON-catalogued filters to JPEG, PNG, or WebP images, individually or as a complete variation set.
+- [evubgrm](evubgrm.md) — remove image backgrounds locally and export transparent PNG cutouts with U²-Net.
 - [evuthumb](evuthumb.md) — create deterministic YouTube, Instagram, or Facebook placement images from JSON templates and one or more headlines.
 - [evumotion](evumotion.md) — create template-driven animated short videos from a still image, headline, and optional transparent subject layer.
 - [evuads](evuads.md) — generate Google Ads campaign image sizes from the versioned `ads_templates.json` catalog.

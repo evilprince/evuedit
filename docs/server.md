@@ -20,7 +20,7 @@ All `/v1` routes require `Authorization: Bearer <token>`. `/healthz` is an unaut
 | Method | Route | Purpose |
 | --- | --- | --- |
 | GET | `/healthz` | Liveness/readiness response |
-| GET | `/v1/health` | FFmpeg, ffprobe, and ImageMagick availability |
+| GET | `/v1/health` | FFmpeg, ffprobe, ImageMagick, and rembg runtime availability |
 | GET | `/v1/capabilities` | Modules and strict tool schemas |
 | POST | `/v1/jobs` | Submit multipart media and JSON options; returns `202` and a job ID |
 | GET | `/v1/jobs/{id}` | Read job state and result filenames |
@@ -59,7 +59,7 @@ docker run --rm \
   evuedit-server:0.1.0
 ```
 
-The image includes FFmpeg and ImageMagick. It runs as a non-root user and stores job files under `/data`.
+The image includes FFmpeg, ImageMagick, Python/rembg, and the U²-Net model used by `evubgrm`. The model is downloaded during image build, so the image is larger and builds require access to PyPI and the model host. It runs as a non-root user and stores job files under `/data`.
 
 ## Kubernetes
 

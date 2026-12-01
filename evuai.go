@@ -31,6 +31,7 @@ type plannerModule struct {
 var plannerModules = []plannerModule{
 	{Name: "preset", Description: "Apply a built-in color look to portrait videos, one file or a folder of videos."},
 	{Name: "evufilters", Description: "Apply a named filter to still images, optionally resizing or converting the output; supports one image or a folder."},
+	{Name: "evubgrm", Description: "Remove an image background locally and export a transparent PNG cutout, for one image or a folder."},
 	{Name: "evuthumb", Description: "Create YouTube, Instagram, or Facebook thumbnails from an image and a headline using a layout template."},
 	{Name: "evumotion", Description: "Create a short animated portrait video from a still image, headline, and motion template."},
 	{Name: "evuads", Description: "Generate image assets for Google Ads campaign types, with optional logo assets."},
@@ -406,8 +407,8 @@ func printSuggestion(w io.Writer, call plannerOutput) error {
 		return fmt.Errorf("decode arguments for %s: %w", call.Name, err)
 	}
 	module := ""
-	for _, candidate := range []string{"preset", "evufilters", "evuthumb", "evumotion", "evuads"} {
-		if strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads"}[candidate]) {
+	for _, candidate := range []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads"} {
+		if strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads"}[candidate]) {
 			module = candidate
 			break
 		}

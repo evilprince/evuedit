@@ -78,6 +78,17 @@ func runServer(args []string, stdout, stderr io.Writer) error {
 	if err := os.MkdirAll(outputDir, 0700); err != nil {
 		return fmt.Errorf("create output directory: %w", err)
 	}
+	if originalHome, err := os.UserHomeDir(); err == nil {
+		if os.Getenv("EVU_REMBG_HOME") == "" {
+			_ = os.Setenv("EVU_REMBG_HOME", filepath.Join(originalHome, ".local", "share", "evuedit", "rembg-models"))
+		}
+		if os.Getenv("EVU_REMBG_PATH") == "" {
+			candidate := filepath.Join(originalHome, ".local", "share", "evuedit", "rembg-venv", "bin", "rembg")
+			if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+				_ = os.Setenv("EVU_REMBG_PATH", candidate)
+			}
+		}
+	}
 	if err := os.Setenv("HOME", absDataDir); err != nil {
 		return fmt.Errorf("set server home directory: %w", err)
 	}
@@ -707,6 +718,8 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 				ext = ".mp4"
 			} else if module == "evuthumb" {
 				ext = ".jpg"
+			} else if module == "evubgrm" {
+				ext = ".png"
 			}
 			if ext == "" {
 				ext = ".jpg"
@@ -1094,7 +1107,8 @@ func dependencyStatus() map[string]bool {
 	if !magick {
 		_, magick = lookupPath("convert")
 	}
-	return map[string]bool{"ffmpeg": ffmpeg, "ffprobe": ffprobe, "imagemagick": magick}
+	_, rembgErr := findRembg()
+	return map[string]bool{"ffmpeg": ffmpeg, "ffprobe": ffprobe, "imagemagick": magick, "rembg": rembgErr == nil}
 }
 
 func lookupPath(name string) (string, bool) {

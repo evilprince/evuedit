@@ -13,6 +13,20 @@ evuai "make a warm thumbnail from ./dish.jpg with the headline FRESH OFF THE GRI
 
 The planner first sends the query with a compact list of module descriptions. If a module matches, it then sends the query with only that module's function schema. Use `--module evuthumb,evufilters` to restrict the available module choices or `--model <model-id>` to select an OpenAI model. The default model is `OPENAI_MODEL` or `gpt-6.1-terra`.
 
+Background-removal requests can select `evubgrm` and prepare a command such as `evuedit --module evubgrm --file ./product.jpg --output product-cutout.png`. See the [evubgrm guide](evubgrm.md) for its local runtime and model setup. As with all planner suggestions, `evuai` prints the command for review and does not execute it.
+
+## Check module routing
+
+From the repository root, build `evuai`, set `OPENAI_API_KEY` in your shell, and run the routing smoke suite:
+
+```sh
+go build -o evuai .
+export OPENAI_API_KEY='your-api-key'
+./scripts/test-evuai-modules.sh ./evuai
+```
+
+The script sends six representative prompts through the unrestricted module-selection flow, then checks whether each selected module matches the expected one. Each prompt uses two API requests, so a full run makes 12 requests and may incur charges. It prints suggestions but never runs the generated commands. API errors, rate limits, and mismatched module selections are reported as failures; rerun after resolving the cause. Set `EVUAI_TEST_DELAY=10` to wait longer between prompts.
+
 ## Continue a conversation
 
 Pass `--session <name>` to keep a short local history for follow-up requests:

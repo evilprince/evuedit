@@ -1,0 +1,40 @@
+[
+  {
+    "type": "function",
+    "name": "remove_image_background",
+    "description": "Build an evuedit command that removes a background locally and writes transparent PNG cutouts. Exactly one of file and input_dir must be non-null. For file mode, output must be a PNG filename. Folder mode writes <input-stem>-cutout.png files into ~/evueditout. Use u2net by default; u2netp is a smaller, faster alternative.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": ["string", "null"],
+          "description": "One local JPEG, PNG, or WebP image path. Set null when input_dir is provided."
+        },
+        "input_dir": {
+          "type": ["string", "null"],
+          "description": "Non-recursive folder of JPEG, PNG, or WebP images. Set null when file is provided."
+        },
+        "output": {
+          "type": ["string", "null"],
+          "description": "PNG filename for file mode; must be null for folder mode."
+        },
+        "model": {
+          "type": ["string", "null"],
+          "description": "Local model. Defaults to u2net; choose u2netp for a smaller, faster model.",
+          "enum": ["u2net", "u2netp", null]
+        },
+        "alpha_matting": {
+          "type": ["boolean", "null"],
+          "description": "Set true for slower alpha matting to refine soft edges; defaults to false."
+        },
+        "decontaminate": {
+          "type": ["boolean", "null"],
+          "description": "Reduce background color fringing on soft edges; defaults to true. Ignored when alpha_matting is true."
+        }
+      },
+      "required": ["file", "input_dir", "output", "model", "alpha_matting", "decontaminate"],
+      "additionalProperties": false
+    },
+    "strict": true
+  }
+]

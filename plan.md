@@ -279,6 +279,26 @@ The Node.js integration should feel event-based even though it uses standard HTT
 
 Initial API decisions: use in-memory job state for the first server release and document that active job tracking resets on restart; keep completed media in the configured data directory only for a documented retention period. Add persistent job metadata and external queue/storage integration only if restart recovery or multi-instance scaling becomes a requirement. Keep video/audio inclusion specific to each module: for example, `evumotion` currently produces silent videos.
 
+### Phase 12 — Local image background removal with `evubgrm` (implementation added; tests pending)
+
+Add a module that removes image backgrounds locally and saves transparent PNG cutouts. Use the `rembg` CPU runtime with only the Apache-2.0 U²-Net `u2net` and `u2netp` model choices, rather than silently selecting models with separate commercial restrictions.
+
+Proposed commands:
+
+```sh
+./scripts/install-evubgrm.sh
+evuedit --module evubgrm --file ./product.jpg --output product-cutout.png
+evuedit --module evubgrm --input-dir ./photos
+```
+
+- Support JPEG, PNG, and WebP inputs, local inference, transparent PNG output, optional alpha matting, and default edge color decontamination.
+- Use `u2net` by default and allow `u2netp` as a smaller/faster alternative. Create an isolated Python 3.11–3.13 environment and pre-download the selected model in a dedicated installer script; cache model weights outside release archives.
+- For folder mode, process only direct child files in stable case-insensitive order, preflight output collisions, name outputs `<input-stem>-cutout.png`, and continue after per-file errors.
+- Preserve the shared output directory and no-overwrite behavior. Resolve the rembg executable and model cache with documented environment overrides.
+- Add the `evubgrm` tool registry entry, strict OpenAI tool schema, module-selection description, CLI help, module guide, README/install documentation, server/Docker runtime support, and module-focused validation and command tests.
+
+The Docker image should install Python/rembg and include the default model in a reusable layer/cache so background-removal jobs work in the server deployment. Keep the standalone CLI's Python/model setup optional.
+
 ## Documentation deliverables
 
 - `README.md`: project overview, prerequisites, installation, quick start, and links to detailed usage.

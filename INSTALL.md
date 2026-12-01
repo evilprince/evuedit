@@ -39,6 +39,13 @@ The evuedit executable is self-contained, but media processing uses these separa
 
 - FFmpeg, including `ffmpeg` and `ffprobe`, for video presets, image filters, and animated videos.
 - ImageMagick, with the `magick` command, for thumbnail generation. The release installer can offer to install it or install it directly with `--with-imagemagick`.
+- Python 3.11–3.13 and a local model for background removal. Install both with `./scripts/install-evubgrm.sh`; this optional setup downloads the U²-Net model.
+
+After installing a prebuilt release, install the optional runtime and default model with:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-evubgrm.sh | sh
+```
 
 The release installer can offer to install FFmpeg and ImageMagick. The dependency scripts are also available from a source checkout.
 
@@ -52,7 +59,7 @@ cd evuedit
 ./scripts/install.sh
 ```
 
-This source installer builds both executables locally. Use `./scripts/install-imagemagick.sh` if you want the repository's optional ImageMagick installer.
+This source installer builds both executables locally. Use `./scripts/install-imagemagick.sh` for ImageMagick or `./scripts/install-evubgrm.sh` for the optional background-removal runtime and model.
 
 ## Uninstall
 

@@ -9,14 +9,21 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/evuedit .
 FROM debian:bookworm-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates ffmpeg imagemagick \
+	&& apt-get install -y --no-install-recommends ca-certificates ffmpeg imagemagick python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 evuedit \
     && useradd --system --uid 10001 --gid evuedit --home-dir /data evuedit \
-    && mkdir -p /data /tmp \
+	&& mkdir -p /data /tmp /opt/evuedit \
     && chown 10001:10001 /data /tmp
 
 COPY --from=build /out/evuedit /usr/local/bin/evuedit
+COPY scripts/install-evubgrm.sh /tmp/install-evubgrm.sh
+ENV EVU_REMBG_PATH=/opt/evuedit/rembg-venv/bin/rembg \
+	EVU_REMBG_HOME=/opt/evuedit/rembg-models
+RUN EVU_REMBG_VENV=/opt/evuedit/rembg-venv \
+	EVU_REMBG_HOME=/opt/evuedit/rembg-models \
+	sh /tmp/install-evubgrm.sh --model u2net \
+	&& rm -f /tmp/install-evubgrm.sh
 
 ENV HOME=/data
 WORKDIR /data

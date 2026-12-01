@@ -16,6 +16,18 @@ The script builds a temporary CLI binary, applies `masala-gold` to `examples/tes
 
 The tests use Go's standard library. Motion and preset execution is checked with small fake `ffmpeg` and `ffprobe` executables, so tests do not encode real video or require FFmpeg to be installed. The fake executable tests use a POSIX shell, matching the project's Linux and macOS targets.
 
+## Live `evuai` module routing check
+
+To check real OpenAI module selection and argument suggestions, build `evuai`, set `OPENAI_API_KEY` in the current shell, and run:
+
+```sh
+go build -o evuai .
+export OPENAI_API_KEY='your-api-key'
+./scripts/test-evuai-modules.sh ./evuai
+```
+
+This live smoke suite tests six representative prompts against the unrestricted module list. It makes two API requests per prompt (12 total), checks the selected module and that a CLI command was produced, and prints each suggestion. It never executes those commands. API errors, rate limits, or routing mismatches count as failures. Use `EVUAI_TEST_DELAY=10` to space out the prompt runs more.
+
 ## CLI dispatch (`main_test.go`)
 
 | Test case | Purpose |
