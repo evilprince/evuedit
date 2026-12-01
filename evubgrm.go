@@ -30,7 +30,7 @@ func (backgroundRemovalTool) RunContext(ctx context.Context, args []string, stdo
 	input := fs.String("file", "", "source image (JPEG, PNG, or WebP)")
 	inputDir := fs.String("input-dir", "", "folder of source images (non-recursive)")
 	output := fs.String("output", "", "PNG output filename (single-image mode; written to ~/evueditout)")
-	model := fs.String("model", "u2net", "local model: u2net (default) or u2netp (lighter)")
+	model := fs.String("model", "birefnet-general", "local model: birefnet-general (default), birefnet-general-lite, u2net, or u2netp")
 	alphaMatting := fs.Bool("alpha-matting", false, "refine soft edges with slower alpha matting")
 	decontaminate := fs.Bool("decontaminate", true, "reduce background-color fringing around soft edges")
 	fs.Usage = func() { printBackgroundRemovalHelp(stdout) }
@@ -46,8 +46,8 @@ func (backgroundRemovalTool) RunContext(ctx context.Context, args []string, stdo
 	if (*input == "") == (*inputDir == "") {
 		return errors.New("provide exactly one of --file or --input-dir")
 	}
-	if *model != "u2net" && *model != "u2netp" {
-		return errors.New("--model must be u2net or u2netp")
+	if !supportedBackgroundRemovalModel(*model) {
+		return errors.New("--model must be birefnet-general, birefnet-general-lite, u2net, or u2netp")
 	}
 	if *input != "" && *output == "" {
 		return errors.New("--output is required with --file")
@@ -71,6 +71,15 @@ func (backgroundRemovalTool) RunContext(ctx context.Context, args []string, stdo
 		return runBackgroundRemovalFile(ctx, rembg, outDir, *input, *output, *model, *alphaMatting, *decontaminate, stdout, stderr)
 	}
 	return runBackgroundRemovalFolder(ctx, rembg, outDir, *inputDir, *model, *alphaMatting, *decontaminate, stdout, stderr)
+}
+
+func supportedBackgroundRemovalModel(model string) bool {
+	switch model {
+	case "birefnet-general", "birefnet-general-lite", "u2net", "u2netp":
+		return true
+	default:
+		return false
+	}
 }
 
 func findRembg() (string, error) {
@@ -316,8 +325,8 @@ func copyFileExclusive(source, destination string) error {
 }
 
 func printBackgroundRemovalHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: evuedit --module evubgrm --file <image> --output <cutout.png> [--model u2net|u2netp]")
-	fmt.Fprintln(w, "       evuedit --module evubgrm --input-dir <folder> [--model u2net|u2netp]")
+	fmt.Fprintln(w, "Usage: evuedit --module evubgrm --file <image> --output <cutout.png> [--model birefnet-general|birefnet-general-lite|u2net|u2netp]")
+	fmt.Fprintln(w, "       evuedit --module evubgrm --input-dir <folder> [--model birefnet-general|birefnet-general-lite|u2net|u2netp]")
 	fmt.Fprintln(w, "Remove image backgrounds locally and write transparent PNG files under ~/evueditout.")
 	fmt.Fprintln(w, "Run scripts/install-evubgrm.sh to install the local runtime and download the default model.")
 }

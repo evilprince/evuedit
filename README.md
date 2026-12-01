@@ -99,7 +99,7 @@ The CLI reports errors for missing or unsupported options, unknown presets, land
 
 ## Remove image backgrounds
 
-Install the local inference runtime and default model with `./scripts/install-evubgrm.sh` from a source checkout, or `curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-evubgrm.sh | sh` after installing a release. Then create a transparent PNG with `evuedit --module evubgrm --file ./product.jpg --output product-cutout.png`. The module also supports non-recursive folders; see the [background remover guide](docs/modules/evubgrm.md) for model, edge-refinement, and setup details.
+Install the local inference runtime and default BiRefNet model with `./scripts/install-evubgrm.sh` from a source checkout, or `curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-evubgrm.sh | sh` after installing a release. The general model download is about 1 GB; choose `--model birefnet-general-lite` during setup for the smaller BiRefNet variant. Then create a transparent PNG with `evuedit --module evubgrm --file ./product.jpg --output product-cutout.png`. The module also supports non-recursive folders; see the [background remover guide](docs/modules/evubgrm.md) for model, edge-refinement, and setup details.
 
 The `evuai` module selector includes `evubgrm`; for example, `evuai "remove the background from ./product.jpg"` suggests the corresponding CLI arguments and command. `evuai` prepares the command but does not execute it.
 

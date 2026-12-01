@@ -59,7 +59,7 @@ docker run --rm \
   evuedit-server:0.1.0
 ```
 
-The image includes FFmpeg, ImageMagick, Python/rembg, and the U²-Net model used by `evubgrm`. The model is downloaded during image build, so the image is larger and builds require access to PyPI and the model host. It runs as a non-root user and stores job files under `/data`.
+The image includes FFmpeg, ImageMagick, Python/rembg, and the BiRefNet general model used by `evubgrm`. The roughly 1 GB model is downloaded during image build, so the image is substantially larger and builds require access to PyPI and the model host. It runs as a non-root user and stores job files under `/data`.
 
 ## Kubernetes
 

@@ -2,7 +2,7 @@
   {
     "type": "function",
     "name": "remove_image_background",
-    "description": "Build an evuedit command that removes a background locally and writes transparent PNG cutouts. Exactly one of file and input_dir must be non-null. For file mode, output must be a PNG filename. Folder mode writes <input-stem>-cutout.png files into ~/evueditout. Use u2net by default; u2netp is a smaller, faster alternative.",
+    "description": "Build an evuedit command that removes a background locally with BiRefNet and writes transparent PNG cutouts. Exactly one of file and input_dir must be non-null. For file mode, output must be a PNG filename. Folder mode writes <input-stem>-cutout.png files into ~/evueditout. birefnet-general is the default; birefnet-general-lite uses a smaller model, and u2net/u2netp remain available as lighter alternatives.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -20,8 +20,8 @@
         },
         "model": {
           "type": ["string", "null"],
-          "description": "Local model. Defaults to u2net; choose u2netp for a smaller, faster model.",
-          "enum": ["u2net", "u2netp", null]
+          "description": "Local model. Defaults to birefnet-general for higher quality. Choose birefnet-general-lite for a smaller BiRefNet model, or u2net/u2netp for lighter legacy alternatives.",
+          "enum": ["birefnet-general", "birefnet-general-lite", "u2net", "u2netp", null]
         },
         "alpha_matting": {
           "type": ["boolean", "null"],

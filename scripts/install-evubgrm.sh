@@ -1,18 +1,18 @@
 #!/bin/sh
 set -eu
 
-model=u2net
+model=birefnet-general
 case "$#" in
 	0) ;;
 	2)
-		if [ "$1" = "--model" ] && { [ "$2" = "u2net" ] || [ "$2" = "u2netp" ]; }; then
+		if [ "$1" = "--model" ] && { [ "$2" = "birefnet-general" ] || [ "$2" = "birefnet-general-lite" ] || [ "$2" = "u2net" ] || [ "$2" = "u2netp" ]; }; then
 			model=$2
 		else
-			printf '%s\n' 'Usage: scripts/install-evubgrm.sh [--model u2net|u2netp]' >&2
+			printf '%s\n' 'Usage: scripts/install-evubgrm.sh [--model birefnet-general|birefnet-general-lite|u2net|u2netp]' >&2
 			exit 2
 		fi
 		;;
-	*) printf '%s\n' 'Usage: scripts/install-evubgrm.sh [--model u2net|u2netp]' >&2; exit 2 ;;
+	*) printf '%s\n' 'Usage: scripts/install-evubgrm.sh [--model birefnet-general|birefnet-general-lite|u2net|u2netp]' >&2; exit 2 ;;
 esac
 
 home_dir=${HOME:?HOME must be set}

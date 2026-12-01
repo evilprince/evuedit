@@ -17,12 +17,13 @@ RUN apt-get update \
     && chown 10001:10001 /data /tmp
 
 COPY --from=build /out/evuedit /usr/local/bin/evuedit
+COPY third_party/BiRefNet-LICENSE.txt /usr/share/doc/evuedit/BiRefNet-LICENSE.txt
 COPY scripts/install-evubgrm.sh /tmp/install-evubgrm.sh
 ENV EVU_REMBG_PATH=/opt/evuedit/rembg-venv/bin/rembg \
 	EVU_REMBG_HOME=/opt/evuedit/rembg-models
 RUN EVU_REMBG_VENV=/opt/evuedit/rembg-venv \
 	EVU_REMBG_HOME=/opt/evuedit/rembg-models \
-	sh /tmp/install-evubgrm.sh --model u2net \
+	sh /tmp/install-evubgrm.sh --model birefnet-general \
 	&& rm -f /tmp/install-evubgrm.sh
 
 ENV HOME=/data

@@ -10,9 +10,9 @@ The release binary does not bundle Python, rembg, or model weights. Install them
 ./scripts/install-evubgrm.sh
 ```
 
-The script requires Python 3.11, 3.12, or 3.13. It installs `rembg[cpu,cli]` into `~/.local/share/evuedit/rembg-venv` and downloads the Apache-2.0 U²-Net model into `~/.local/share/evuedit/rembg-models`. This model is about 176 MB. Use the lighter model instead with `./scripts/install-evubgrm.sh --model u2netp`; it is also available as a runtime option. Models are cached locally and are not downloaded again unless removed.
+The script requires Python 3.11, 3.12, or 3.13. It installs `rembg[cpu,cli]` into `~/.local/share/evuedit/rembg-venv` and downloads the BiRefNet general model into `~/.local/share/evuedit/rembg-models`. The general model is about 1 GB and offers higher quality at the cost of more disk space and slower CPU inference. Use `./scripts/install-evubgrm.sh --model birefnet-general-lite` for a smaller BiRefNet model. The runtime also retains `u2net` and `u2netp` options. Models are cached locally and are not downloaded again unless removed.
 
-The rembg code is MIT licensed, while model weights have separate licenses. This module only offers the U²-Net `u2net` and `u2netp` models, whose upstream repository is Apache-2.0. It does not select rembg's BRIA model, which has separate commercial-use terms. [rembg project](https://github.com/danielgatis/rembg) · [U²-Net license](https://github.com/xuebinqin/U-2-Net)
+The BiRefNet project identifies its code and released weights as MIT licensed. The required copyright and license notice is included in `third_party/BiRefNet-LICENSE.txt` and in the server image. The `rembg` software has its own license. U²-Net models remain available as alternatives. [BiRefNet model card](https://huggingface.co/ZhengPeng7/BiRefNet) · [BiRefNet project](https://github.com/ZhengPeng7/BiRefNet) · [rembg model list](https://github.com/danielgatis/rembg)
 
 ## Remove one image background
 
@@ -34,8 +34,9 @@ The module processes supported files directly inside the folder in case-insensit
 
 ## Options
 
-- `--model u2net` — general-purpose model and default. Higher quality than the lightweight alternative, with a larger download and slower CPU inference.
-- `--model u2netp` — smaller, faster model; first use downloads its model if it was not installed by the setup script.
+- `--model birefnet-general` — default higher-quality BiRefNet model; larger download and slower CPU inference.
+- `--model birefnet-general-lite` — smaller BiRefNet model.
+- `--model u2net` or `--model u2netp` — legacy model alternatives; `u2netp` is the smallest and quickest.
 - `--decontaminate` — reduce source-background color fringing around soft edges. Enabled by default.
 - `--alpha-matting` — refine soft edges such as hair or fur. This is slower; it takes precedence over decontamination.
 - `EVU_REMBG_PATH` — override the `rembg` executable path when it is installed outside the default virtual environment or `PATH`.
@@ -45,4 +46,4 @@ The module processes supported files directly inside the folder in case-insensit
 
 The module reports unsupported image formats, invalid input folders, output collisions, missing `rembg`, model download or inference failures, and incomplete output files. CPU inference can take time, especially for high-resolution images and alpha matting. The model may miss fine structures or confuse foreground and background in difficult images; inspect cutouts before using them in production layouts.
 
-For a nonstandard runtime installation, set `EVU_REMBG_PATH=/path/to/rembg`. To pre-download a model without installing the runtime again, activate the rembg environment and run `rembg d u2net` or `rembg d u2netp` with `REMBG_HOME` set to the model cache path.
+For a nonstandard runtime installation, set `EVU_REMBG_PATH=/path/to/rembg`. To pre-download a model without installing the runtime again, activate the rembg environment and run `rembg d birefnet-general` (or another supported model) with `REMBG_HOME` set to the model cache path.

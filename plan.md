@@ -281,7 +281,7 @@ Initial API decisions: use in-memory job state for the first server release and 
 
 ### Phase 12 — Local image background removal with `evubgrm` (implementation added; tests pending)
 
-Add a module that removes image backgrounds locally and saves transparent PNG cutouts. Use the `rembg` CPU runtime with only the Apache-2.0 U²-Net `u2net` and `u2netp` model choices, rather than silently selecting models with separate commercial restrictions.
+Add a module that removes image backgrounds locally and saves transparent PNG cutouts. The initial implementation used U²-Net. The current default is BiRefNet general, with BiRefNet general-lite and U²-Net variants available as alternatives.
 
 Proposed commands:
 
@@ -292,7 +292,7 @@ evuedit --module evubgrm --input-dir ./photos
 ```
 
 - Support JPEG, PNG, and WebP inputs, local inference, transparent PNG output, optional alpha matting, and default edge color decontamination.
-- Use `u2net` by default and allow `u2netp` as a smaller/faster alternative. Create an isolated Python 3.11–3.13 environment and pre-download the selected model in a dedicated installer script; cache model weights outside release archives.
+- Use `birefnet-general` by default and allow `birefnet-general-lite`, `u2net`, and `u2netp` as alternatives. Create an isolated Python 3.11–3.13 environment and pre-download the selected model in a dedicated installer script; cache model weights outside CLI release archives.
 - For folder mode, process only direct child files in stable case-insensitive order, preflight output collisions, name outputs `<input-stem>-cutout.png`, and continue after per-file errors.
 - Preserve the shared output directory and no-overwrite behavior. Resolve the rembg executable and model cache with documented environment overrides.
 - Add the `evubgrm` tool registry entry, strict OpenAI tool schema, module-selection description, CLI help, module guide, README/install documentation, server/Docker runtime support, and module-focused validation and command tests.
