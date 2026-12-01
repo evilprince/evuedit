@@ -6,6 +6,7 @@ install_dir=${EVUEDIT_INSTALL_DIR:-"${HOME}/.local/bin"}
 version=${EVUEDIT_VERSION:-latest}
 ffmpeg_mode=prompt
 imagemagick_mode=prompt
+evubgrm_mode=prompt
 case "$0" in
 	sh|-sh|bash|-bash) script_dir= ;;
 	*) script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || true) ;;
@@ -17,6 +18,7 @@ Install the prebuilt evuedit CLI from GitHub Releases.
 
 Usage: scripts/install-release.sh [--version latest|TAG] [--install-dir PATH]
        [--with-ffmpeg | --without-ffmpeg] [--with-imagemagick | --without-imagemagick]
+       [--with-evubgrm | --without-evubgrm]
 
 Options:
   --version TAG       Install a release tag such as v0.2.0 (default: latest).
@@ -25,10 +27,13 @@ Options:
   --without-ffmpeg    Skip the FFmpeg install prompt.
   --with-imagemagick  Install ImageMagick if missing using the system package manager.
   --without-imagemagick  Skip the ImageMagick install prompt.
+  --with-evubgrm         Install the local rembg runtime and BiRefNet model.
+  --without-evubgrm      Skip the background-removal runtime and model.
   --help              Show this help.
 
 The installer creates ~/evueditout. FFmpeg is required for video presets, image
 filters, and animated videos; ImageMagick is required for evuthumb.
+BiRefNet background removal needs Python 3.11–3.13 and downloads about 1 GB.
 EOF
 }
 
@@ -48,6 +53,8 @@ while [ "$#" -gt 0 ]; do
 		--without-ffmpeg) ffmpeg_mode=skip; shift ;;
 		--with-imagemagick) imagemagick_mode=install; shift ;;
 		--without-imagemagick) imagemagick_mode=skip; shift ;;
+		--with-evubgrm) evubgrm_mode=install; shift ;;
+		--without-evubgrm) evubgrm_mode=skip; shift ;;
 		--help|-h) usage; exit 0 ;;
 		*) printf 'Unknown option: %s\n' "$1" >&2; usage >&2; exit 2 ;;
 	esac
@@ -216,4 +223,26 @@ if ! command -v magick >/dev/null 2>&1 && ! { command -v convert >/dev/null 2>&1
 	else
 		printf '%s\n' 'Note: ImageMagick is not on PATH; evuthumb will need it. Install later with scripts/install-imagemagick.sh.'
 	fi
+fi
+
+install_evubgrm() {
+	if [ -n "$script_dir" ] && [ -f "$script_dir/install-evubgrm.sh" ]; then
+		sh "$script_dir/install-evubgrm.sh" --background
+	else
+		download "https://raw.githubusercontent.com/$repo/main/scripts/install-evubgrm.sh" "$tmp_dir/install-evubgrm.sh"
+		sh "$tmp_dir/install-evubgrm.sh" --background
+	fi
+}
+
+if [ "$evubgrm_mode" = install ]; then
+	install_evubgrm
+elif [ "$evubgrm_mode" = prompt ] && [ -r /dev/tty ] && [ -w /dev/tty ]; then
+	printf '%s' 'Install the local BiRefNet background-removal runtime and model (~1 GB)? [y/N] ' > /dev/tty
+	read -r answer < /dev/tty
+	case "$answer" in
+		y|Y|yes|YES|Yes) install_evubgrm ;;
+		*) printf '%s\n' 'Skipping evubgrm. Install it later with scripts/install-evubgrm.sh.' ;;
+	esac
+elif [ "$evubgrm_mode" = prompt ]; then
+	printf '%s\n' 'Note: evubgrm setup was skipped in non-interactive mode. Re-run with --with-evubgrm to install BiRefNet.'
 fi

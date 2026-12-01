@@ -7,8 +7,10 @@ The easiest way to install evuedit is to download a prebuilt release. This works
 Open Terminal and run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-release.sh | sh
+curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-release.sh | sh -s -- --with-ffmpeg --with-imagemagick --with-evubgrm
 ```
+
+This installs both executables and the FFmpeg, ImageMagick, and local background-removal dependencies in one command. BiRefNet's roughly 1 GB model download runs in the background after the Python runtime is installed, so you can use other modules while it downloads. Background removal becomes available when the model is ready. Its progress is recorded in `~/.local/share/evuedit/rembg-birefnet-general-download.status` and `~/.local/share/evuedit/rembg-birefnet-general-download.log`.
 
 To install a specific release, pass its tag to the installer:
 
@@ -16,10 +18,10 @@ To install a specific release, pass its tag to the installer:
 curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-release.sh | sh -s -- --version v0.2.0
 ```
 
-The installer downloads the matching macOS or Linux package, checks its SHA-256 checksum, installs `evuedit` and `evuai` to `~/.local/bin`, and creates `~/evueditout` for generated files. If FFmpeg or ImageMagick is missing, it offers to install each using your system package manager. Package installation may ask for your administrator password. Use `--with-ffmpeg` or `--with-imagemagick` to install a missing dependency without a prompt; use `--without-ffmpeg` or `--without-imagemagick` to skip its prompt. To install both without prompts:
+The installer downloads the matching macOS or Linux package, checks its SHA-256 checksum, installs `evuedit` and `evuai` to `~/.local/bin`, and creates `~/evueditout` for generated files. If dependencies are missing, it offers to install FFmpeg and ImageMagick using your system package manager, and offers the local BiRefNet runtime. Package installation may ask for your administrator password. Use `--with-ffmpeg`, `--with-imagemagick`, and `--with-evubgrm` to install dependencies without prompts; use corresponding `--without-*` options to skip them. To install all dependencies without prompts:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-release.sh | sh -s -- --with-ffmpeg --with-imagemagick
+curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-release.sh | sh -s -- --with-ffmpeg --with-imagemagick --with-evubgrm
 ```
 
 Go is not needed to run a prebuilt release. During installation, the installer detects your shell and adds the install directory to its startup file (`.zshrc`, Bash's startup file, or Fish config). This is safe to run more than once. Open a new terminal window after installation for the updated `PATH` to take effect; the installer cannot change the environment of a terminal that is already open.
@@ -39,9 +41,9 @@ The evuedit executable is self-contained, but media processing uses these separa
 
 - FFmpeg, including `ffmpeg` and `ffprobe`, for video presets, image filters, and animated videos.
 - ImageMagick, with the `magick` command, for thumbnail generation. The release installer can offer to install it or install it directly with `--with-imagemagick`.
-- Python 3.11–3.13 and a local model for background removal. Install both with `./scripts/install-evubgrm.sh`; this optional setup downloads the BiRefNet general model (about 1 GB).
+- Python 3.11–3.13 for local background removal. The all-in-one release installer adds the rembg runtime and downloads the BiRefNet general model in the background (about 1 GB).
 
-After installing a prebuilt release, install the optional runtime and default model with:
+To install or refresh the local runtime and model separately, use:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-evubgrm.sh | sh

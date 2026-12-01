@@ -7,8 +7,10 @@
 Install a prebuilt release on macOS or Linux without installing Go:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-release.sh | sh
+curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-release.sh | sh -s -- --with-ffmpeg --with-imagemagick --with-evubgrm
 ```
+
+This one command installs all media dependencies and the BiRefNet runtime. The model itself (about 1 GB) downloads in the background; `evubgrm` becomes ready when it finishes. Progress is recorded in `~/.local/share/evuedit/rembg-birefnet-general-download.status` and `~/.local/share/evuedit/rembg-birefnet-general-download.log`.
 
 To install a specific release, such as `v0.2.0`, run:
 
@@ -16,7 +18,7 @@ To install a specific release, such as `v0.2.0`, run:
 curl -fsSL https://raw.githubusercontent.com/evilprince/evuedit/main/scripts/install-release.sh | sh -s -- --version v0.2.0
 ```
 
-The installer selects the matching platform build, verifies its checksum, installs `evuedit` and `evuai` to `~/.local/bin`, creates `~/evueditout`, and adds the install directory to the detected shell's startup file. Open a new terminal after installation to use the commands by name. If FFmpeg or ImageMagick is missing, it offers to install each through your system package manager. Go is needed only for building from source. See [INSTALL.md](INSTALL.md) for version selection, dependency installation options, source installation, and release publishing.
+The installer selects the matching platform build, verifies its checksum, installs `evuedit` and `evuai` to `~/.local/bin`, creates `~/evueditout`, and adds the install directory to the detected shell's startup file. Open a new terminal after installation to use the commands by name. The one-command setup above installs FFmpeg, ImageMagick, and the local rembg runtime; the BiRefNet model downloads in the background. Go is needed only for building from source. See [INSTALL.md](INSTALL.md) for version selection, dependency installation options, source installation, and release publishing.
 
 The prebuilt CLI still uses external media tools: FFmpeg (`ffmpeg` and `ffprobe`) for video presets, image filters, and animated videos, and ImageMagick (`magick`) for thumbnails. The optional `evubgrm` module uses a local Python/rembg runtime and model installed with `scripts/install-evubgrm.sh`.
 
@@ -25,7 +27,7 @@ The prebuilt CLI still uses external media tools: FFmpeg (`ffmpeg` and `ffprobe`
 - Linux or macOS
 - FFmpeg available on `PATH` (`ffmpeg` and `ffprobe` commands)
 - ImageMagick available on `PATH` (needed for `evuthumb`)
-- Python 3.11–3.13 plus the local rembg runtime/model (needed for `evubgrm`; install with `./scripts/install-evubgrm.sh`)
+- Python 3.11–3.13 (needed for `evubgrm`; the all-in-one installer sets up rembg and BiRefNet)
 - Go 1.22 or later only when building from source
 
 ## Build from source
@@ -34,7 +36,7 @@ The prebuilt CLI still uses external media tools: FFmpeg (`ffmpeg` and `ffprobe`
 go build -o evuedit .
 ```
 
-Run `./scripts/install.sh` to build and install `evuedit` and `evuai` to `~/.local/bin`. The installer also creates `~/evueditout` and can offer to install FFmpeg and ImageMagick if missing. Use `--with-ffmpeg` or `--with-imagemagick` to install either dependency directly, or the corresponding `--without-*` option to skip it. Separate helpers are available at `./scripts/install-ffmpeg.sh`, `./scripts/install-imagemagick.sh`, and `./scripts/install-evubgrm.sh` (the latter installs a local Python runtime and downloads the background-removal model). These package installers do not install Homebrew itself. Ensure `~/.local/bin` is on your `PATH`. To build for another supported OS/architecture, set Go's `GOOS` and `GOARCH` before running `go build` (for example, `GOOS=linux GOARCH=amd64 go build -o evuedit-linux-amd64 .`).
+Run `./scripts/install.sh` to build and install `evuedit` and `evuai` to `~/.local/bin`. The installer creates `~/evueditout` and can install FFmpeg, ImageMagick, and the local rembg runtime with their corresponding `--with-*` options. The BiRefNet model downloads in the background when `--with-evubgrm` is selected. Separate helpers are available at `./scripts/install-ffmpeg.sh`, `./scripts/install-imagemagick.sh`, and `./scripts/install-evubgrm.sh`. These package installers do not install Homebrew itself. Ensure `~/.local/bin` is on your `PATH`. To build for another supported OS/architecture, set Go's `GOOS` and `GOARCH` before running `go build` (for example, `GOOS=linux GOARCH=amd64 go build -o evuedit-linux-amd64 .`).
 
 ## Apply a color preset
 

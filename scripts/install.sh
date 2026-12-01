@@ -6,10 +6,11 @@ install_dir="${HOME}/.local/bin"
 output_dir="${HOME}/evueditout"
 imagemagick_mode=prompt
 ffmpeg_mode=prompt
+evubgrm_mode=prompt
 
 usage() {
 	cat <<'EOF'
-Usage: scripts/install.sh [--with-imagemagick | --without-imagemagick] [--with-ffmpeg | --without-ffmpeg]
+Usage: scripts/install.sh [--with-imagemagick | --without-imagemagick] [--with-ffmpeg | --without-ffmpeg] [--with-evubgrm | --without-evubgrm]
 
 Build and install evuedit and evuai under ~/.local/bin and create ~/evueditout.
 If ImageMagick is missing, ask whether to install it using the system package manager.
@@ -20,6 +21,8 @@ Options:
   --without-imagemagick  Skip ImageMagick installation.
   --with-ffmpeg          Install FFmpeg when it is missing.
   --without-ffmpeg       Skip FFmpeg installation.
+  --with-evubgrm         Install the local rembg runtime and BiRefNet model.
+  --without-evubgrm      Skip the background-removal runtime and model.
   --help                 Show this help.
 EOF
 }
@@ -37,6 +40,8 @@ while [ "$#" -gt 0 ]; do
 		--without-imagemagick) imagemagick_mode=skip ;;
 		--with-ffmpeg) ffmpeg_mode=install ;;
 		--without-ffmpeg) ffmpeg_mode=skip ;;
+		--with-evubgrm) evubgrm_mode=install ;;
+		--without-evubgrm) evubgrm_mode=skip ;;
 		--help|-h) usage; exit 0 ;;
 		*) printf 'Unknown option: %s\n' "$1" >&2; usage >&2; exit 2 ;;
 	esac
@@ -76,6 +81,19 @@ elif [ "$imagemagick_mode" = prompt ] && [ -t 0 ]; then
 	esac
 else
 	printf '%s\n' 'ImageMagick installation skipped. Install it later with scripts/install-imagemagick.sh.'
+fi
+
+if [ "$evubgrm_mode" = install ]; then
+	sh "$project_dir/scripts/install-evubgrm.sh" --background
+elif [ "$evubgrm_mode" = prompt ] && [ -t 0 ]; then
+	printf '%s' 'Install the local BiRefNet background-removal runtime and model (~1 GB)? [y/N] '
+	read -r answer
+	case "$answer" in
+		y|Y|yes|YES|Yes) sh "$project_dir/scripts/install-evubgrm.sh" --background ;;
+		*) printf '%s\n' 'Skipping evubgrm. Install it later with scripts/install-evubgrm.sh.' ;;
+	esac
+elif [ "$evubgrm_mode" = prompt ]; then
+	printf '%s\n' 'Note: evubgrm setup was skipped in non-interactive mode. Re-run with --with-evubgrm to install BiRefNet.'
 fi
 
 mkdir -p "$install_dir" "$output_dir"

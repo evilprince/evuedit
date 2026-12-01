@@ -2,17 +2,22 @@
 set -eu
 
 model=birefnet-general
-case "$#" in
-	0) ;;
-	2)
-		if [ "$1" = "--model" ] && { [ "$2" = "birefnet-general" ] || [ "$2" = "birefnet-general-lite" ] || [ "$2" = "u2net" ] || [ "$2" = "u2netp" ]; }; then
+background=0
+usage='Usage: scripts/install-evubgrm.sh [--model birefnet-general|birefnet-general-lite|u2net|u2netp] [--background]'
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--model)
+			[ "$#" -ge 2 ] || { printf '%s\n' "$usage" >&2; exit 2; }
 			model=$2
-		else
-			printf '%s\n' 'Usage: scripts/install-evubgrm.sh [--model birefnet-general|birefnet-general-lite|u2net|u2netp]' >&2
-			exit 2
-		fi
-		;;
-	*) printf '%s\n' 'Usage: scripts/install-evubgrm.sh [--model birefnet-general|birefnet-general-lite|u2net|u2netp]' >&2; exit 2 ;;
+			shift 2
+			;;
+		--background) background=1; shift ;;
+		*) printf '%s\n' "$usage" >&2; exit 2 ;;
+	esac
+done
+case "$model" in
+	birefnet-general|birefnet-general-lite|u2net|u2netp) ;;
+	*) printf '%s\n' "$usage" >&2; exit 2 ;;
 esac
 
 home_dir=${HOME:?HOME must be set}
@@ -37,8 +42,40 @@ if [ ! -x "$venv_dir/bin/python" ]; then
 fi
 "$venv_dir/bin/python" -m pip install --upgrade pip
 "$venv_dir/bin/python" -m pip install 'rembg[cpu,cli]'
-REMBG_HOME="$model_dir" "$venv_dir/bin/rembg" d "$model"
 
 printf 'Installed rembg runtime at %s\n' "$venv_dir"
-printf 'Downloaded the %s model into %s\n' "$model" "$model_dir"
+if [ "$background" -eq 1 ]; then
+	state_dir=$(dirname "$model_dir")
+	mkdir -p "$state_dir"
+	status_file="$state_dir/rembg-$model-download.status"
+	pid_file="$state_dir/rembg-$model-download.pid"
+	log_file="$state_dir/rembg-$model-download.log"
+	if [ -f "$status_file" ] && grep -q '^complete$' "$status_file"; then
+		printf 'The %s model is already downloaded in %s\n' "$model" "$model_dir"
+	elif [ -f "$pid_file" ] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
+		printf 'The background model download is already running (PID %s)\n' "$(cat "$pid_file")"
+	else
+		printf '%s\n' 'downloading' > "$status_file"
+		nohup sh -c '
+			model_dir=$1
+			rembg_bin=$2
+			model=$3
+			status_file=$4
+			if REMBG_HOME="$model_dir" "$rembg_bin" d "$model"; then
+				printf "%s\n" complete > "$status_file"
+			else
+				result=$?
+				printf "failed (%s)\n" "$result" > "$status_file"
+				exit "$result"
+			fi
+		' evubgrm-model-download "$model_dir" "$venv_dir/bin/rembg" "$model" "$status_file" > "$log_file" 2>&1 < /dev/null &
+		printf '%s\n' "$!" > "$pid_file"
+		printf 'Started downloading the %s model in the background.\n' "$model"
+		printf 'Status: %s\nLog: %s\n' "$status_file" "$log_file"
+	fi
+	printf '%s\n' 'The CLI is installed now; background removal is ready when the model download finishes.'
+else
+	REMBG_HOME="$model_dir" "$venv_dir/bin/rembg" d "$model"
+	printf 'Downloaded the %s model into %s\n' "$model" "$model_dir"
+fi
 printf '%s\n' 'The model runs locally; the first inference may take longer while the runtime initializes.'
