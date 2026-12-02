@@ -72,14 +72,26 @@ This live smoke suite tests six representative prompts against the unrestricted 
 
 | Test case | Purpose |
 | --- | --- |
-| `TestThumbTemplateCatalogValidation` | Confirms all ten JSON template files are embedded, imported `street-food` overrides the base entry, YouTube/Instagram/Facebook canvas dimensions load, and malformed catalog versions or duplicate IDs are rejected. |
+| `TestThumbTemplateCatalogValidation` | Confirms all twelve JSON template files are embedded, imported `street-food` overrides the base entry, YouTube/Instagram/Facebook canvas dimensions load, and malformed catalog versions or duplicate IDs are rejected. |
 | `TestThumbHeadlineWrappingAndBatchNames` | Confirms wrapping preserves all headline words and batch output filenames are numbered deterministically. |
 | `TestThumbToolHelpListAndHeadlineValidation` | Confirms help/template discovery and mutually exclusive headline sources and template word limits. |
 | `TestImportedThumbTemplatesRequireTheirDynamicInputs` | Confirms comparison, deal, and restaurant templates require the second image, price, and subtitle input respectively. |
 | `TestReadThumbHeadlines` | Confirms headline files are read in order, with whitespace trimmed and blank lines ignored. |
 | `TestThumbRenderingInvokesImageMagickLayers` | Uses a fake ImageMagick executable to verify Facebook Reels canvas sizing, cover sizing, gradient composition, headline rendering, sRGB/JPEG export, and output reporting. |
 
-Real ImageMagick renders were run for each of the ten templates. The comparison, deal, and restaurant cases supplied `--compare-file`, `--price`, and `--secondary-text`; each produced a valid 1280×720 sRGB JPEG. The unit renderer check additionally verifies the Facebook Reels 1080×1920 canvas.
+The existing real ImageMagick render checks cover the original template set, including comparison, deal, and review cases with their required inputs. The unit renderer check additionally verifies the Facebook Reels 1080×1920 canvas.
+
+## Bunny CDN and structured content (`bunny_test.go`)
+
+| Test case | Purpose |
+| --- | --- |
+| `TestBunnyConfigFromEnvironment` | Confirms publishing is disabled without settings, complete settings load, partial settings and non-HTTPS endpoints fail. |
+| `TestBunnyObjectAndPublicURLPaths` | Confirms storage object paths and public CDN URLs are escaped and assembled correctly. |
+| `TestUploadJobImagesSendsBinaryAndReturnsCDNURL` | Uses a TLS test server to verify Bunny receives a binary PUT with AccessKey/content type and that only image outputs receive CDN URLs. |
+| `TestStructuredContentAcceptsAssetsAndRejectsUnsafePlacement` | Confirms valid HTTPS assets parse and normalized placement outside the canvas is rejected. |
+| `TestThumbAssetURLValidation` | Confirms HTTP, credentials, and loopback asset URLs fail, and checks SVG active/external-content rejection. |
+| `TestServerJobSnapshotIncludesCDNResultURLs` | Confirms CDN URLs appear in a server job snapshot. |
+| `TestEvuthumbPlannerSchemaIncludesStructuredContentAndCDNDescription` | Confirms `evuai` receives the new structured template/placement fields and the server accepts `content_file` uploads. |
 
 ### Optional real ImageMagick integration check
 

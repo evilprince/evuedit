@@ -32,7 +32,7 @@ var plannerModules = []plannerModule{
 	{Name: "preset", Description: "Apply a built-in color look to portrait videos, one file or a folder of videos."},
 	{Name: "evufilters", Description: "Apply a named filter to still images, optionally resizing or converting the output; supports one image or a folder."},
 	{Name: "evubgrm", Description: "Remove an image background locally and export a transparent PNG cutout, for one image or a folder."},
-	{Name: "evuthumb", Description: "Create YouTube, Instagram, or Facebook thumbnails from an image and a headline using a layout template."},
+	{Name: "evuthumb", Description: "Create YouTube, Instagram, or Facebook thumbnails from an image using a built-in template; supports regular headlines or structured JSON content with branding, rich text, and overlay assets. Server deployments can publish generated images to a configured Bunny CDN."},
 	{Name: "evumotion", Description: "Create a short animated portrait video from a still image, headline, and motion template."},
 	{Name: "evuads", Description: "Generate image assets for Google Ads campaign types, with optional logo assets."},
 }

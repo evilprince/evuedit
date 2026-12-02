@@ -40,6 +40,7 @@ type serverOptions struct {
 	dataDir  string
 	token    string
 	maxBytes int64
+	bunny    *bunnyConfig
 }
 
 func runServer(args []string, stdout, stderr io.Writer) error {
@@ -67,6 +68,10 @@ func runServer(args []string, stdout, stderr io.Writer) error {
 	if strings.TrimSpace(*token) == "" {
 		return errors.New("set EVUEDIT_SERVER_TOKEN or pass --token before starting the server")
 	}
+	bunny, err := bunnyConfigFromEnv()
+	if err != nil {
+		return err
+	}
 	absDataDir, err := filepath.Abs(*dataDir)
 	if err != nil {
 		return fmt.Errorf("resolve data directory: %w", err)
@@ -92,7 +97,7 @@ func runServer(args []string, stdout, stderr io.Writer) error {
 	if err := os.Setenv("HOME", absDataDir); err != nil {
 		return fmt.Errorf("set server home directory: %w", err)
 	}
-	service := newJobService(serverOptions{listen: *listen, dataDir: absDataDir, token: *token, maxBytes: *maxUpload})
+	service := newJobService(serverOptions{listen: *listen, dataDir: absDataDir, token: *token, maxBytes: *maxUpload, bunny: bunny})
 	service.start()
 
 	server := &http.Server{
@@ -133,15 +138,16 @@ type jobEvent struct {
 }
 
 type jobView struct {
-	ID              string     `json:"id"`
-	Module          string     `json:"module"`
-	State           string     `json:"state"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	StartedAt       *time.Time `json:"startedAt,omitempty"`
-	FinishedAt      *time.Time `json:"finishedAt,omitempty"`
-	CancelRequested bool       `json:"cancelRequested,omitempty"`
-	Error           string     `json:"error,omitempty"`
-	ResultFiles     []string   `json:"resultFiles,omitempty"`
+	ID              string            `json:"id"`
+	Module          string            `json:"module"`
+	State           string            `json:"state"`
+	CreatedAt       time.Time         `json:"createdAt"`
+	StartedAt       *time.Time        `json:"startedAt,omitempty"`
+	FinishedAt      *time.Time        `json:"finishedAt,omitempty"`
+	CancelRequested bool              `json:"cancelRequested,omitempty"`
+	Error           string            `json:"error,omitempty"`
+	ResultFiles     []string          `json:"resultFiles,omitempty"`
+	ResultURLs      map[string]string `json:"resultUrls,omitempty"`
 }
 
 type serverJob struct {
@@ -156,6 +162,7 @@ type serverJob struct {
 	cancelRequested bool
 	errMessage      string
 	resultFiles     []string
+	resultURLs      map[string]string
 	workspace       string
 	ctx             context.Context
 	cancel          context.CancelFunc
@@ -225,7 +232,7 @@ func (j *serverJob) snapshot() jobView {
 	return jobView{
 		ID: j.id, Module: j.module, State: j.state, CreatedAt: j.createdAt,
 		StartedAt: j.startedAt, FinishedAt: j.finishedAt, CancelRequested: j.cancelRequested,
-		Error: j.errMessage, ResultFiles: append([]string(nil), j.resultFiles...),
+		Error: j.errMessage, ResultFiles: append([]string(nil), j.resultFiles...), ResultURLs: cloneStringMap(j.resultURLs),
 	}
 }
 
@@ -268,6 +275,23 @@ func (j *serverJob) setResults(names []string) {
 	j.mu.Lock()
 	j.resultFiles = append([]string(nil), names...)
 	j.mu.Unlock()
+}
+
+func (j *serverJob) setResultURLs(urls map[string]string) {
+	j.mu.Lock()
+	j.resultURLs = cloneStringMap(urls)
+	j.mu.Unlock()
+}
+
+func cloneStringMap(values map[string]string) map[string]string {
+	if len(values) == 0 {
+		return nil
+	}
+	copyValues := make(map[string]string, len(values))
+	for key, value := range values {
+		copyValues[key] = value
+	}
+	return copyValues
 }
 
 func (j *serverJob) subscribe(after int64) ([]jobEvent, chan jobEvent, func()) {
@@ -690,7 +714,7 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 }
 
 func allowedUploadField(module, field string, schemas map[string]plannerTool) bool {
-	if field != "file" && field != "logo" && field != "compare_file" && field != "foreground" && field != "headlines_file" && field != "profile_lut" {
+	if field != "file" && field != "logo" && field != "compare_file" && field != "foreground" && field != "headlines_file" && field != "content_file" && field != "profile_lut" {
 		return false
 	}
 	definition := schemas[module]
@@ -819,7 +843,7 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 
 func isUploadOption(name string) bool {
 	switch name {
-	case "file", "logo", "compare_file", "foreground", "headlines_file", "profile_lut":
+	case "file", "logo", "compare_file", "foreground", "headlines_file", "content_file", "profile_lut":
 		return true
 	default:
 		return false
@@ -1041,6 +1065,19 @@ func (s *jobService) runJob(job *serverJob) {
 		job.setError("module completed without producing a result file")
 		job.setState("failed", job.snapshot().Error)
 		return
+	}
+	if s.options.bunny != nil {
+		urls, uploadErr := uploadJobImages(job.ctx, s.options.bunny, s.outputDir, job.id, created)
+		if uploadErr != nil {
+			removeOutputFiles(s.outputDir, created)
+			job.setError("upload generated images to Bunny: " + uploadErr.Error())
+			job.setState("failed", "Image upload failed")
+			return
+		}
+		job.setResultURLs(urls)
+		for name, publicURL := range urls {
+			job.publish("image_url", name+" "+publicURL)
+		}
 	}
 	job.setResults(created)
 	job.setState("succeeded", "Job completed")

@@ -73,7 +73,36 @@ curl -X POST http://127.0.0.1:8080/v1/jobs \
   -F file=@./dish.jpg
 ```
 
-The job queue is bounded and processes one job at a time. Job state is in memory and resets when the server restarts. Uploaded inputs and results are retained under the configured data directory for 24 hours, then removed.
+The job queue is bounded and processes one job at a time. Job state is in memory and resets when the server restarts. Uploaded inputs and local results are retained under the configured data directory for 24 hours, then removed. Bunny copies are retained in the Storage Zone until you remove them or configure a Bunny lifecycle policy.
+
+### Publish generated images to Bunny CDN
+
+The server can optionally upload generated image outputs to a Bunny Storage Zone after processing. Set all four required environment variables to enable it; with none set, jobs continue to return local result files only. After successful upload, `GET /v1/jobs/{id}` includes `resultUrls`, mapping each result filename to its public CDN URL. `EvueditJob.wait()` exposes the same field in its returned snapshot. The existing ZIP result endpoint remains available.
+
+```sh
+export EVUEDIT_BUNNY_STORAGE_ZONE="your-storage-zone"
+export EVUEDIT_BUNNY_STORAGE_PASSWORD="your-storage-zone-password"
+export EVUEDIT_BUNNY_STORAGE_ENDPOINT="https://storage.bunnycdn.com"
+export EVUEDIT_BUNNY_CDN_BASE_URL="https://your-pull-zone.b-cdn.net"
+export EVUEDIT_BUNNY_STORAGE_PATH="evuedit" # optional; defaults to evuedit
+```
+
+The storage endpoint must match the zone's primary region. The Storage Zone password is sent as Bunny's `AccessKey` header and should be provided through a Docker/Kubernetes Secret. The CDN base URL should point to a Pull Zone connected to that Storage Zone. Files are stored under `<storage-path>/<job-id>/<filename>` to avoid collisions. Only generated image files are published; non-image outputs remain available in the ZIP result. Bunny's Storage API uses a binary `PUT` with the zone password, and Pull Zones use a `b-cdn.net` hostname by default. [Bunny Storage HTTP API](https://docs.bunny.net/storage/http), [Bunny platform domains](https://github.com/BunnyWay/documentation/blob/main/domains.mdx).
+
+For Docker, pass the variables with `-e EVUEDIT_BUNNY_STORAGE_ZONE -e EVUEDIT_BUNNY_STORAGE_PASSWORD -e EVUEDIT_BUNNY_STORAGE_ENDPOINT -e EVUEDIT_BUNNY_CDN_BASE_URL` (and optionally `-e EVUEDIT_BUNNY_STORAGE_PATH`). For Kubernetes, expose the zone password from a Secret and the endpoint/base URL from configuration in the pod environment. Do not put the storage password in the image or source control.
+
+The Kubernetes manifest has optional references for these Bunny variables, so Bunny publishing stays disabled until configured. Create the referenced resources, then restart the Deployment:
+
+```sh
+kubectl create secret generic evuedit-bunny \
+  --from-literal=storage-zone="$EVUEDIT_BUNNY_STORAGE_ZONE" \
+  --from-literal=storage-password="$EVUEDIT_BUNNY_STORAGE_PASSWORD"
+kubectl create configmap evuedit-bunny \
+  --from-literal=storage-endpoint="$EVUEDIT_BUNNY_STORAGE_ENDPOINT" \
+  --from-literal=cdn-base-url="$EVUEDIT_BUNNY_CDN_BASE_URL" \
+  --from-literal=storage-path="${EVUEDIT_BUNNY_STORAGE_PATH:-evuedit}"
+kubectl rollout restart deployment/evuedit-server
+```
 
 The WebSocket agent endpoint accepts one JSON message per connection: `{ "type": "plan", "requestId": "...", "query": "...", "session": "optional-name" }`. It replies with `plan.result` and the suggested command text, or `plan.error`. Planning requires `OPENAI_API_KEY` in the server environment. Session history is persisted under `<data-dir>/.evuedit/sessions/`; names are caller supplied and sessions are serialized by the server to prevent concurrent updates from overwriting one another.
 

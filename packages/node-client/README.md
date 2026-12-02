@@ -150,7 +150,10 @@ const snapshot = await job.wait({ pollInterval: 1000, timeout: 10 * 60 * 1000 })
 if (snapshot.state !== 'succeeded') {
   throw new Error(snapshot.error ?? `Job ended as ${snapshot.state}`);
 }
+if (snapshot.resultUrls) console.log(snapshot.resultUrls);
 ```
+
+When Bunny publishing is configured on the server, `resultUrls` maps generated image filenames to their public CDN URLs. Without Bunny settings, jobs continue to return local result files and the ZIP endpoint as before.
 
 `wait()` accepts an optional `AbortSignal`, as do job submission and result download:
 
@@ -158,8 +161,8 @@ if (snapshot.state !== 'succeeded') {
 const controller = new AbortController();
 const job = await client.submitJob({
   module: 'evuthumb',
-  files: { file: './dish.jpg' },
-  options: { template: 'street-food', platform: 'youtube' },
+  files: { file: './clean-artwork.png', content_file: './sahelo-content.json' },
+  options: { template: 'automotive-offer', platform: 'instagram-feed' },
   signal: controller.signal
 });
 

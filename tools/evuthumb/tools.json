@@ -2,7 +2,7 @@
   {
     "type": "function",
     "name": "run_thumbnail",
-    "description": "Build a CLI command for creating a template-based evuedit thumbnail. Exactly one of file and input_dir must be non-null and exactly one of headline and headlines_file must be non-null. The CLI requires ImageMagick.",
+    "description": "Create a thumbnail from a source image using a built-in template. Supports standard headline text or structured JSON content with brand/logo assets, colored headline emphasis, highlighted body copy, and annotations. Structured JSON is supplied as content_file. When the server has Bunny publishing configured, generated images are uploaded and resultUrls are returned automatically; Bunny credentials are server-side and are not tool parameters. ImageMagick is required.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -10,6 +10,7 @@
           "type": "string",
           "description": "Thumbnail template ID.",
           "enum": [
+            "automotive-offer",
             "cafe-coffee",
             "dessert",
             "fine-dining",
@@ -29,6 +30,7 @@
           "enum": [
             "youtube",
             "instagram",
+            "instagram-feed",
             "facebook",
             "facebook-video",
             "facebook-feed",
@@ -42,28 +44,35 @@
             "string",
             "null"
           ],
-          "description": "One source image path. Set null when input_dir is provided."
+          "description": "One source image path, or the uploaded image when using the server. Required for structured content_file mode. Set null only when input_dir is provided."
         },
         "input_dir": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Folder of source images. Set null when file is provided."
+          "description": "Folder of source images. Set null when file is provided. Structured content_file mode requires one file and does not support input_dir."
         },
         "headline": {
           "type": [
             "string",
             "null"
           ],
-          "description": "One headline string. Set null when headlines_file is provided."
+          "description": "One headline string. Set null when headlines_file or content_file is provided."
         },
         "headlines_file": {
           "type": [
             "string",
             "null"
           ],
-          "description": "UTF-8 file with one headline per non-empty line. Set null when headline is provided."
+          "description": "UTF-8 file with one headline per non-empty line. Set null when headline or content_file is provided."
+        },
+        "content_file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional JSON content file for structured layouts. Required with automotive-offer; use the path for CLI execution or upload it as the content_file multipart field to the server. Set null when using headline/headlines_file. When supplied, set input_dir, headline, and headlines_file to null."
         },
         "output": {
           "type": "string",
@@ -98,6 +107,7 @@
         "input_dir",
         "headline",
         "headlines_file",
+        "content_file",
         "output",
         "compare_file",
         "price",

@@ -112,6 +112,122 @@ type thumbTemplateCatalog struct {
 	Templates []thumbTemplate `json:"templates"`
 }
 
+// thumbContentFile describes structured text and brand overlays for a generated image.
+type thumbContentFile struct {
+	Brand struct {
+		Name     string `json:"name"`
+		LogoText string `json:"logo_text"`
+	} `json:"brand"`
+	ContentType string `json:"content_type"`
+	Language    string `json:"language"`
+	Headline    struct {
+		Text     string `json:"text"`
+		Emphasis []struct {
+			Text  string `json:"text"`
+			Color string `json:"color"`
+		} `json:"emphasis"`
+	} `json:"headline"`
+	Body struct {
+		Text               string `json:"text"`
+		HighlightedKeyword string `json:"highlighted_keyword"`
+	} `json:"body"`
+	Visual struct {
+		MainObject   string `json:"main_object"`
+		DocumentType string `json:"document_type"`
+		Annotation   struct {
+			Type      string `json:"type"`
+			Direction string `json:"direction"`
+		} `json:"annotation"`
+		Background struct {
+			Color string `json:"color"`
+			Style string `json:"style"`
+		} `json:"background"`
+	} `json:"visual"`
+	Design struct {
+		Format        string   `json:"format"`
+		AspectRatio   string   `json:"aspect_ratio"`
+		PrimaryColors []string `json:"primary_colors"`
+		Typography    struct {
+			Headline string `json:"headline"`
+			Body     string `json:"body"`
+		} `json:"typography"`
+		Style string `json:"style"`
+	} `json:"design"`
+	Assets []thumbContentAsset `json:"assets"`
+}
+
+type thumbContentAsset struct {
+	Type     string `json:"type"`
+	Src      string `json:"src"`
+	Position struct {
+		X float64 `json:"x"`
+		Y float64 `json:"y"`
+	} `json:"position"`
+	Size struct {
+		Width  float64 `json:"width"`
+		Height float64 `json:"height"`
+	} `json:"size"`
+	Fit     string   `json:"fit"`
+	Opacity *float64 `json:"opacity"`
+	ZIndex  int      `json:"z_index"`
+}
+
+func readThumbContent(path string) (thumbContentFile, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return thumbContentFile{}, fmt.Errorf("read content JSON %q: %w", path, err)
+	}
+	var content thumbContentFile
+	if err := json.Unmarshal(data, &content); err != nil {
+		return content, fmt.Errorf("parse content JSON: %w", err)
+	}
+	if strings.TrimSpace(content.Headline.Text) == "" {
+		return content, errors.New("content JSON requires headline.text")
+	}
+	for _, emphasis := range content.Headline.Emphasis {
+		if !thumbHexColor.MatchString(emphasis.Color) {
+			return content, fmt.Errorf("headline emphasis color for %q must be #RRGGBB", emphasis.Text)
+		}
+	}
+	for _, c := range content.Design.PrimaryColors {
+		if !thumbHexColor.MatchString(c) {
+			return content, fmt.Errorf("design primary colors must use #RRGGBB, got %q", c)
+		}
+	}
+	if content.Visual.Background.Color != "" && !thumbHexColor.MatchString(content.Visual.Background.Color) {
+		return content, errors.New("visual.background.color must be #RRGGBB")
+	}
+	if len(content.Assets) > 10 {
+		return content, errors.New("content JSON supports at most 10 image assets")
+	}
+	for i, a := range content.Assets {
+		if !oneOf(a.Type, "logo", "icon", "image") {
+			return content, fmt.Errorf("assets[%d].type must be logo, icon, or image", i)
+		}
+		if err := validateThumbAssetURL(a.Src); err != nil {
+			return content, fmt.Errorf("assets[%d].src: %w", i, err)
+		}
+		if a.Position.X < 0 || a.Position.Y < 0 || a.Size.Width <= 0 || a.Size.Height <= 0 || a.Position.X+a.Size.Width > 1 || a.Position.Y+a.Size.Height > 1 {
+			return content, fmt.Errorf("assets[%d] position and size must be normalized fractions inside the canvas", i)
+		}
+		if a.Size.Width > 0.8 || a.Size.Height > 0.8 {
+			return content, fmt.Errorf("assets[%d] size cannot exceed 80%% of the canvas", i)
+		}
+		if a.Fit != "" && !oneOf(a.Fit, "contain", "cover") {
+			return content, fmt.Errorf("assets[%d].fit must be contain or cover", i)
+		}
+		if a.Opacity != nil && (*a.Opacity < 0 || *a.Opacity > 1) {
+			return content, fmt.Errorf("assets[%d].opacity must be between 0 and 1", i)
+		}
+	}
+	return content, nil
+}
+
+func xmlThumb(s string) string { return xmlEscapeThumb(s) }
+func xmlEscapeThumb(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;").Replace(s)
+}
+
 type fittedThumbHeadline struct {
 	lines      []string
 	pointSize  int
@@ -267,7 +383,7 @@ func loadEmbeddedThumbTemplateCatalog() (thumbTemplateCatalog, error) {
 
 func isThumbPlatform(platform string) bool {
 	switch platform {
-	case "youtube", "instagram", "facebook-video", "facebook-feed", "facebook-square", "facebook-reels", "facebook-link-preview":
+	case "youtube", "instagram", "instagram-feed", "facebook-video", "facebook-feed", "facebook-square", "facebook-reels", "facebook-link-preview":
 		return true
 	default:
 		return false
@@ -285,11 +401,12 @@ func (thumbTool) RunContext(parent context.Context, args []string, stdout, stder
 	fs := flag.NewFlagSet("evuthumb", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	templateID := fs.String("template", "", "thumbnail template id")
-	platform := fs.String("platform", "", "target placement: youtube, instagram, facebook-video, facebook-feed, facebook-square, facebook-reels, facebook-link-preview (facebook aliases facebook-reels)")
+	platform := fs.String("platform", "", "target placement: youtube, instagram, instagram-feed (4:5), facebook-video, facebook-feed, facebook-square, facebook-reels, facebook-link-preview")
 	input := fs.String("file", "", "source still image")
 	compareInput := fs.String("compare-file", "", "second source image required by food-comparison")
 	headline := fs.String("headline", "", "one headline, for example: \"THE BEST STREET FOOD\"")
 	headlinesFile := fs.String("headlines-file", "", "UTF-8 file with one headline per line")
+	contentFile := fs.String("content-file", "", "JSON file with structured brand, headline, body, and design content")
 	price := fs.String("price", "", "price text used by the food-deal badge")
 	secondaryText := fs.String("secondary-text", "", "subtitle or location tag for templates that support it")
 	output := fs.String("output", "", "output image filename (written to ~/evueditout)")
@@ -309,14 +426,18 @@ func (thumbTool) RunContext(parent context.Context, args []string, stdout, stder
 		return err
 	}
 	if *list {
-		if *templateID != "" || *platform != "" || *input != "" || *compareInput != "" || *headline != "" || *headlinesFile != "" || *price != "" || *secondaryText != "" || *output != "" {
+		if *templateID != "" || *platform != "" || *input != "" || *compareInput != "" || *headline != "" || *headlinesFile != "" || *contentFile != "" || *price != "" || *secondaryText != "" || *output != "" {
 			return errors.New("--list cannot be combined with thumbnail generation options")
 		}
 		printThumbTemplateList(stdout, catalog)
 		return nil
 	}
-	if (*headline == "") == (*headlinesFile == "") {
-		return errors.New("provide exactly one of --headline or --headlines-file")
+	if *contentFile != "" {
+		if *headline != "" || *headlinesFile != "" {
+			return errors.New("--content-file cannot be combined with --headline or --headlines-file")
+		}
+	} else if (*headline == "") == (*headlinesFile == "") {
+		return errors.New("provide exactly one of --headline, --headlines-file, or --content-file")
 	}
 	if *templateID == "" || *platform == "" || *input == "" || *output == "" {
 		return errors.New("--template, --platform, --file, and --output are required")
@@ -325,11 +446,22 @@ func (thumbTool) RunContext(parent context.Context, args []string, stdout, stder
 		*platform = "facebook-reels"
 	}
 	if !isThumbPlatform(*platform) {
-		return errors.New("--platform must be youtube, instagram, facebook-video, facebook-feed, facebook-square, facebook-reels, or facebook-link-preview (facebook is an alias for facebook-reels)")
+		return errors.New("--platform must be youtube, instagram, instagram-feed, facebook-video, facebook-feed, facebook-square, facebook-reels, or facebook-link-preview")
+	}
+	var content *thumbContentFile
+	if *contentFile != "" {
+		c, err := readThumbContent(*contentFile)
+		if err != nil {
+			return err
+		}
+		content = &c
 	}
 	template, ok := findThumbTemplate(catalog, *templateID)
 	if !ok {
 		return fmt.Errorf("unknown thumbnail template %q; available templates: %s", *templateID, strings.Join(thumbTemplateIDs(catalog), ", "))
+	}
+	if *platform == "instagram-feed" && (content == nil || template.ID != "automotive-offer") {
+		return errors.New("instagram-feed requires --content-file and the automotive-offer template")
 	}
 	if (template.Layout.ImageMode == "split-cover") != (*compareInput != "") {
 		if template.Layout.ImageMode == "split-cover" {
@@ -361,6 +493,10 @@ func (thumbTool) RunContext(parent context.Context, args []string, stdout, stder
 		return errors.New("--output must be a filename only; files are written to ~/evueditout")
 	}
 	headlines, err := readThumbHeadlines(*headline, *headlinesFile)
+	if content != nil {
+		headlines = []string{content.Headline.Text}
+		err = nil
+	}
 	if err != nil {
 		return err
 	}
@@ -368,6 +504,9 @@ func (thumbTool) RunContext(parent context.Context, args []string, stdout, stder
 		return errors.New("headline input contains no non-empty headlines")
 	}
 	for index, text := range headlines {
+		if content != nil {
+			break
+		}
 		if countHeadlineWords(text) > template.Layout.HeadlineMaxWords {
 			return fmt.Errorf("headline %d contains %d words; template %q allows at most %d", index+1, countHeadlineWords(text), template.ID, template.Layout.HeadlineMaxWords)
 		}
@@ -436,8 +575,14 @@ func (thumbTool) RunContext(parent context.Context, args []string, stdout, stder
 	ctx, cancel := context.WithTimeout(parent, 20*time.Minute)
 	defer cancel()
 	canvas := template.Canvas[*platform]
+	if *platform == "instagram-feed" {
+		canvas = thumbCanvas{Width: 1080, Height: 1350, AspectRatio: "4:5"}
+	}
 	fitted := make([]fittedThumbHeadline, len(headlines))
 	for i, text := range headlines {
+		if content != nil {
+			break
+		}
 		lines, pointSize, textWidth, err := fitThumbHeadline(ctx, imageMagick, font, text, template.Layout, canvas)
 		if err != nil {
 			return fmt.Errorf("headline %d: %w", i+1, err)
@@ -450,8 +595,14 @@ func (thumbTool) RunContext(parent context.Context, args []string, stdout, stder
 	}
 	for i := range headlines {
 		fmt.Fprintf(stderr, "Creating %s thumbnail %d/%d...\n", *platform, i+1, len(headlines))
-		if err := renderThumb(ctx, imageMagick, inPath, comparePath, outputPaths[i], fitted[i], font, template, canvas, *price, *secondaryText); err != nil {
-			return fmt.Errorf("render headline %d: %w", i+1, err)
+		var renderErr error
+		if content != nil {
+			renderErr = renderStructuredThumb(ctx, imageMagick, inPath, outputPaths[i], canvas, *content)
+		} else {
+			renderErr = renderThumb(ctx, imageMagick, inPath, comparePath, outputPaths[i], fitted[i], font, template, canvas, *price, *secondaryText)
+		}
+		if renderErr != nil {
+			return fmt.Errorf("render headline %d: %w", i+1, renderErr)
 		}
 		fmt.Fprintf(stdout, "Wrote %s\n", outputPaths[i])
 	}
@@ -487,6 +638,117 @@ func checkImageMagick(path string) error {
 		return fmt.Errorf("command %q is not ImageMagick", path)
 	}
 	return nil
+}
+
+func renderStructuredThumb(ctx context.Context, magick, input, output string, canvas thumbCanvas, c thumbContentFile) error {
+	tmp, err := os.MkdirTemp("", "evuthumb-content-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	base, svgPath := filepath.Join(tmp, "base.jpg"), filepath.Join(tmp, "overlay.svg")
+	args := []string{input, "-auto-orient", "-resize", fmt.Sprintf("%dx%d^", canvas.Width, canvas.Height), "-gravity", "Center", "-extent", fmt.Sprintf("%dx%d", canvas.Width, canvas.Height), "-colorspace", "sRGB", base}
+	if err := runThumbCommand(ctx, magick, args...); err != nil {
+		return fmt.Errorf("prepare content image: %w", err)
+	}
+	assetBase, err := compositeThumbAssets(ctx, magick, base, canvas, c.Assets, tmp)
+	if err != nil {
+		return err
+	}
+	bg := c.Visual.Background.Color
+	if bg == "" && len(c.Design.PrimaryColors) > 0 {
+		bg = c.Design.PrimaryColors[0]
+	}
+	// A restrained SVG overlay keeps all copy crisp and makes JSON colors deterministic.
+	var svg strings.Builder
+	fmt.Fprintf(&svg, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">`, canvas.Width, canvas.Height, canvas.Width, canvas.Height)
+	_ = bg // the source image remains the background; color is available for clean-art rendering in later modes.
+	white, accent := "#FFFFFF", "#FF6A00"
+	if len(c.Design.PrimaryColors) > 1 {
+		white = c.Design.PrimaryColors[1]
+	}
+	if len(c.Design.PrimaryColors) > 2 {
+		accent = c.Design.PrimaryColors[2]
+	}
+	if c.Brand.LogoText != "" {
+		fmt.Fprintf(&svg, `<text x="72" y="112" fill="%s" font-family="Arial,sans-serif" font-size="44" font-weight="700">%s</text>`, white, xmlThumb(c.Brand.LogoText))
+	}
+	lines := wrapThumbWords(strings.Fields(c.Headline.Text), 870, 66)
+	for i, line := range lines {
+		y := 252 + i*78
+		fmt.Fprintf(&svg, `<text x="78" y="%d" fill="%s" font-family="Arial,sans-serif" font-size="64" font-weight="800">%s</text>`, y, white, richThumbSVG(line, c.Headline.Emphasis, white))
+	}
+	if c.Body.Text != "" {
+		bodyLines := wrapThumbWords(strings.Fields(c.Body.Text), 930, 37)
+		for i, line := range bodyLines {
+			y := 610 + i*51
+			fmt.Fprintf(&svg, `<text x="80" y="%d" fill="%s" font-family="Arial,sans-serif" font-size="36" font-style="italic">%s</text>`, y, white, richThumbBodySVG(line, c.Body.HighlightedKeyword, accent))
+		}
+	}
+	// The arrow is deliberately an overlay annotation; content may omit it by leaving annotation.type empty.
+	if strings.EqualFold(c.Visual.Annotation.Type, "curved arrow") {
+		fmt.Fprintf(&svg, `<path d="M 950 730 C 1035 770 1005 845 920 900" fill="none" stroke="%s" stroke-width="12" stroke-linecap="round"/><path d="M 917 900 L 954 883 L 934 921 Z" fill="%s"/>`, accent, accent)
+	}
+	svg.WriteString(`</svg>`)
+	if err := os.WriteFile(svgPath, []byte(svg.String()), 0600); err != nil {
+		return err
+	}
+	font := findSystemThumbFont()
+	cmdArgs := []string{assetBase}
+	if font != "" {
+		cmdArgs = append(cmdArgs, "-font", font)
+	}
+	cmdArgs = append(cmdArgs, "-background", "none", svgPath, "-compose", "over", "-composite", "-quality", "92", output)
+	if err := runThumbCommand(ctx, magick, cmdArgs...); err != nil {
+		return fmt.Errorf("draw structured text overlay: %w", err)
+	}
+	return nil
+}
+
+func richThumbSVG(line string, emph []struct {
+	Text  string `json:"text"`
+	Color string `json:"color"`
+}, fallback string) string {
+	// Split each line by configured emphasized phrases, retaining literal text and colors.
+	remaining := line
+	var out strings.Builder
+	for len(remaining) > 0 {
+		best, phrase := -1, ""
+		color := fallback
+		lower := strings.ToLower(remaining)
+		for _, e := range emph {
+			i := strings.Index(lower, strings.ToLower(e.Text))
+			if i >= 0 && (best < 0 || i < best) {
+				best, phrase, color = i, e.Text, e.Color
+			}
+		}
+		if best < 0 {
+			out.WriteString(xmlThumb(remaining))
+			break
+		}
+		out.WriteString(xmlThumb(remaining[:best]))
+		n := len(phrase)
+		if best+n > len(remaining) {
+			n = len(remaining) - best
+		}
+		fmt.Fprintf(&out, `<tspan fill="%s">%s</tspan>`, color, xmlThumb(remaining[best:best+n]))
+		remaining = remaining[best+n:]
+	}
+	return out.String()
+}
+func richThumbBodySVG(line, keyword, color string) string {
+	if keyword == "" {
+		return xmlThumb(line)
+	}
+	i := strings.Index(strings.ToLower(line), strings.ToLower(keyword))
+	if i < 0 {
+		return xmlThumb(line)
+	}
+	end := i + len(keyword)
+	if end > len(line) {
+		end = len(line)
+	}
+	return xmlThumb(line[:i]) + `<tspan fill="` + color + `" font-weight="700">` + xmlThumb(line[i:end]) + `</tspan>` + xmlThumb(line[end:])
 }
 
 func renderThumb(ctx context.Context, magick, input, compareInput, output string, fitted fittedThumbHeadline, font string, template thumbTemplate, canvas thumbCanvas, price, secondaryText string) error {
@@ -976,7 +1238,7 @@ func printThumbTemplateList(w io.Writer, catalog thumbTemplateCatalog) {
 }
 
 func printThumbHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: evuedit --module evuthumb --template <id> --platform <youtube|instagram|facebook-video|facebook-feed|facebook-square|facebook-reels|facebook-link-preview> --file <image> (--headline \"text\" | --headlines-file <path>) --output <filename.jpg> [template options]")
+	fmt.Fprintln(w, "Usage: evuedit --module evuthumb --template <id> --platform <youtube|instagram|instagram-feed|facebook-video|facebook-feed|facebook-square|facebook-reels|facebook-link-preview> --file <image> (--headline \"text\" | --headlines-file <path> | --content-file <path.json>) --output <filename.jpg> [template options]")
 	fmt.Fprintln(w, "       evuedit --module evuthumb --template <id> --platform <platform> --input-dir <folder> (--headline \"text\" | --headlines-file <path>) --output <filename.jpg> [template options]")
 	fmt.Fprintln(w, "Create deterministic image thumbnails from JSON templates. Outputs are written to ~/evueditout.")
 	fmt.Fprintln(w, "Use --list to show templates. Headline files use one headline per non-empty line.")

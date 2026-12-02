@@ -20,6 +20,8 @@ To turn a returned argument object into a command:
 1. Start with `evuedit --module <module-name>`.
 2. Convert each non-null property to a CLI flag by replacing underscores with hyphens, then pass its value. For example, `input_dir` becomes `--input-dir`.
 3. Omit properties whose value is `null`.
-4. Honor the mutual-exclusion and conditional requirements in each function's descriptions. In particular, use exactly one of `file` and `input_dir` for batch-capable modules, and exactly one of `headline` and `headlines_file` for `evuthumb`.
+4. Honor the mutual-exclusion and conditional requirements in each function's descriptions. In particular, use exactly one of `file` and `input_dir` for batch-capable modules, and for `evuthumb` use exactly one of `headline`, `headlines_file`, or `content_file`.
+
+For server jobs, pass `content_file` as a multipart upload field (alongside the source `file`); do not send a client filesystem path as a JSON option. The `evuthumb` schema includes the structured `automotive-offer` layout and 4:5 `instagram-feed` canvas. Bunny CDN publishing is configured on the server through environment variables, so its credentials are intentionally not part of any OpenAI tool schema.
 
 The schemas use `strict: true`, list every property in `required`, and set `additionalProperties` to `false`. Optional CLI flags are represented by nullable properties so the tool schema remains strict. Catalog IDs are copied from the current built-in JSON catalogs; update the corresponding tool schema when those catalogs change.

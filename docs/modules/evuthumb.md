@@ -57,7 +57,7 @@ The CLI preflights all headlines and destination names before rendering. Multipl
 
 ## Template catalog
 
-The versioned base catalog is [`thumb_templates.json`](../../thumb_templates.json). The CLI also embeds each JSON template in [`templates/`](../../templates/) and merges them by ID; a file in that folder replaces a base catalog entry with the same ID. Rebuild `evuedit` after editing either source. The templates folder provides eleven distinct templates.
+The versioned base catalog is [`thumb_templates.json`](../../thumb_templates.json). The CLI also embeds each JSON template in [`templates/`](../../templates/) and merges them by ID; a file in that folder replaces a base catalog entry with the same ID. Rebuild `evuedit` after editing either source. The templates folder provides twelve distinct templates.
 
 Four templates accept additional content on the command line:
 
@@ -80,7 +80,46 @@ evuedit --module evuthumb --template game-review --platform youtube \
 
 The comparison template requires `--compare-file`; the food-deal template requires `--price`; and the restaurant-review and game-review templates require `--secondary-text`. Other templates reject those options. Template fonts in `assets/fonts/` fall back to a common installed system font when the bundled example font is absent.
 
-Available template IDs are `cafe-coffee`, `dessert`, `fine-dining`, `food-challenge`, `food-comparison`, `food-deal`, `game-review`, `instagram-cover`, `restaurant-review`, `street-food`, and `youtube-review`. `--list` prints their descriptions. The JSON settings control cover or split-cover cropping, directional gradients, headline placement and safe areas, labels, optional panels and borders, text outlines, comparison labels, and JPEG export quality. Split comparison uses the two supplied images, one on each side.
+Available template IDs are `automotive-offer`, `cafe-coffee`, `dessert`, `fine-dining`, `food-challenge`, `food-comparison`, `food-deal`, `game-review`, `instagram-cover`, `restaurant-review`, `street-food`, and `youtube-review`. `--list` prints their descriptions. The JSON settings control cover or split-cover cropping, directional gradients, headline placement and safe areas, labels, optional panels and borders, text outlines, comparison labels, and JPEG export quality. Split comparison uses the two supplied images, one on each side.
+
+## Structured JSON content
+
+Use `--content-file` with the `automotive-offer` template to supply brand, headline emphasis colors, body copy and highlight, palette, and annotation data in one JSON file. `instagram-feed` creates a 1080×1350 (4:5) image. See [`examples/sahelo-content.json`](../../examples/sahelo-content.json).
+
+```sh
+evuedit --module evuthumb --template automotive-offer --platform instagram-feed \
+  --file ./clean-generated-artwork.png --content-file ./sahelo-content.json \
+  --output sahelo.jpg
+```
+
+The input artwork should not already contain the text or logo from the JSON, or the overlay will duplicate it. `main_object` and `document_type` describe the artwork for downstream image-generation workflows; `evuthumb` itself composes a supplied image and does not generate or isolate objects.
+
+### Add remote logos and image assets
+
+Structured content can include up to ten HTTPS image URLs. Coordinates and dimensions are normalized from `0` to `1` relative to the output canvas. Assets are composited in ascending `z_index` order, then the text layer is drawn over them.
+
+```json
+"assets": [
+  {
+    "type": "logo",
+    "src": "https://cdn.example.org/sahelo-logo.svg",
+    "position": {"x": 0.06, "y": 0.04},
+    "size": {"width": 0.28, "height": 0.09},
+    "fit": "contain",
+    "opacity": 1,
+    "z_index": 10
+  },
+  {
+    "type": "icon",
+    "src": "https://cdn.example.org/vehicle-check.png",
+    "position": {"x": 0.24, "y": 0.57},
+    "size": {"width": 0.12, "height": 0.12},
+    "fit": "contain"
+  }
+]
+```
+
+Supported asset formats are SVG, PNG, JPEG, and WebP. SVGs with scripts, external references, or active content are rejected. Downloads require public HTTPS hosts, are limited to 8 MB each, and follow at most three HTTPS redirects. `fit` is `contain` by default; `cover` crops to fill the specified box. Omitted opacity defaults to `1`.
 
 The `game-review` template adapts a bold gaming-thumbnail layout with a right-positioned subject, large outlined headline on the left, `GAME PREVIEW` label, and bottom-left secondary caption.
 

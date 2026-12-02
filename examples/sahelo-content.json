@@ -1,0 +1,26 @@
+{
+  "brand": {"name": "Sahelo", "logo_text": "Sahelo.DE"},
+  "content_type": "Instagram Carousel",
+  "language": "de",
+  "headline": {
+    "text": "DER UNTERSCHIED ZWISCHEN EINEM SCHROTTANGEBOT UND EINEM FAIREN PREIS?",
+    "emphasis": [
+      {"text": "SCHROTTANGEBOT", "color": "#FFFFFF"},
+      {"text": "EINEM FAIREN PREIS", "color": "#FF6A00"}
+    ]
+  },
+  "body": {"text": "Ein Dokument, das beim Verkauf oft unterschätzt wird. → Gutachten.", "highlighted_keyword": "Gutachten"},
+  "visual": {
+    "main_object": "Stack of vehicle inspection report documents",
+    "document_type": "Gutachten",
+    "annotation": {"type": "Curved arrow", "direction": "Pointing towards the document"},
+    "background": {"color": "#111D35", "style": "Dark navy gradient"}
+  },
+  "design": {
+    "format": "Portrait", "aspect_ratio": "4:5",
+    "primary_colors": ["#111D35", "#FFFFFF", "#FF6A00"],
+    "typography": {"headline": "Bold uppercase sans-serif", "body": "Italic sans-serif"},
+    "style": "Minimal, professional, automotive marketing"
+  },
+  "extraction_notes": {"document_details": "Small print is not reliably legible.", "confidence": "High for main headline and body copy"}
+}

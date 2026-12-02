@@ -64,6 +64,8 @@ export interface JobSnapshot {
   cancelRequested?: boolean;
   error?: string;
   resultFiles?: string[];
+  /** Generated image file name to its public Bunny CDN URL, when CDN publishing is configured. */
+  resultUrls?: Record<string, string>;
 }
 
 export interface JobEvent {

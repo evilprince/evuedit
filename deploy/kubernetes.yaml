@@ -47,6 +47,36 @@ spec:
                 secretKeyRef:
                   name: evuedit-server-auth
                   key: token
+            - name: EVUEDIT_BUNNY_STORAGE_ZONE
+              valueFrom:
+                secretKeyRef:
+                  name: evuedit-bunny
+                  key: storage-zone
+                  optional: true
+            - name: EVUEDIT_BUNNY_STORAGE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: evuedit-bunny
+                  key: storage-password
+                  optional: true
+            - name: EVUEDIT_BUNNY_STORAGE_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: evuedit-bunny
+                  key: storage-endpoint
+                  optional: true
+            - name: EVUEDIT_BUNNY_CDN_BASE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: evuedit-bunny
+                  key: cdn-base-url
+                  optional: true
+            - name: EVUEDIT_BUNNY_STORAGE_PATH
+              valueFrom:
+                configMapKeyRef:
+                  name: evuedit-bunny
+                  key: storage-path
+                  optional: true
           volumeMounts:
             - name: data
               mountPath: /data
