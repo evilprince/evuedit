@@ -12,7 +12,7 @@ Run the WebSocket client tests from this package directory with `npm test` after
 npm install @evaevilp/evuedit-client
 ```
 
-Start the server first. See the [server and deployment guide](../../docs/server.md) for local, Docker, and Kubernetes setup. The examples below assume it is listening at `http://127.0.0.1:8080` and that `EVUEDIT_SERVER_TOKEN` contains the same token configured on the server.
+Start the server first. See the [server and deployment guide](../../docs/server.md) for local, Docker, and Kubernetes setup. The examples below assume it is listening at `http://127.0.0.1:8080` and that `EVUEDIT_CLIENT_TOKEN` contains a client token issued by your admin backend.
 
 ## Connect and inspect capabilities
 
@@ -21,7 +21,7 @@ import { EvueditClient } from '@evaevilp/evuedit-client';
 
 const client = new EvueditClient({
   baseURL: process.env.EVUEDIT_SERVER_URL ?? 'http://127.0.0.1:8080',
-  token: process.env.EVUEDIT_SERVER_TOKEN
+  token: process.env.EVUEDIT_CLIENT_TOKEN
 });
 
 console.log(await client.health());
@@ -34,6 +34,37 @@ for (const module of modules) {
 ```
 
 The token is sent as a Bearer token in HTTP requests and WebSocket handshakes. Keep it in an environment variable or a secret manager. `health()` reports server and media-tool availability; `capabilities()` returns the modules and tool schemas accepted by the server.
+
+## Issue client tokens from an admin backend
+
+The server's `EVUEDIT_SERVER_TOKEN` is the privileged admin credential. Keep it in your backend, never browser code. After your backend verifies a user's account and payment, it can create a client token that expires with the subscription:
+
+```js
+const admin = new EvueditClient({
+  baseURL: process.env.EVUEDIT_SERVER_URL,
+  adminToken: process.env.EVUEDIT_SERVER_TOKEN
+});
+
+const issued = await admin.createToken({
+  name: `customer-${customerId}`,
+  expiresAt: new Date(subscriptionEndsAt).toISOString()
+});
+
+// Return issued.token to the authenticated user once. Never log it.
+```
+
+The server stores only a hash of each token. `expiresAt` is an RFC3339 timestamp; alternatively, use `expiresIn` in seconds (60 seconds through 10 years). The server rejects expired tokens automatically. Use `admin.listTokens()` to list token metadata and `admin.revokeToken(issued.id)` to revoke access early. Client tokens are scoped to their own jobs and planner sessions. The admin credential is required for all three token-management methods.
+
+The user can then use the issued token with the normal client API:
+
+```js
+const client = new EvueditClient({
+  baseURL: process.env.EVUEDIT_SERVER_URL,
+  token: issued.token
+});
+
+console.log(await client.health());
+```
 
 ## Plan with a conversation session
 
@@ -176,6 +207,9 @@ try {
 - `new EvueditClient({ baseURL, token, timeout?, fetchImpl? })`
 - `client.health()` — server and media-tool status.
 - `client.capabilities()` — supported modules and tool schemas.
+- `client.createToken({ name, expiresIn | expiresAt })` — create an expiring client token (admin credential required).
+- `client.listTokens()` — list token metadata (admin credential required).
+- `client.revokeToken(id)` — revoke a token (admin credential required).
 - `client.submitJob({ module, options?, files, signal? })` — upload files and queue work; resolves to an `EvueditJob`.
 - `job.refresh()` — fetch the latest job snapshot.
 - `job.watch({ after?, reconnect?, maxReconnectDelay? })` — listen to WebSocket events, reconnecting and replaying from the supplied event ID.

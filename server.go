@@ -47,7 +47,7 @@ func runServer(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", defaultServerListen, "HTTP listen address")
 	dataDir := fs.String("data-dir", defaultDataDir, "directory for uploaded files and generated outputs")
-	token := fs.String("token", os.Getenv("EVUEDIT_SERVER_TOKEN"), "bearer token (or set EVUEDIT_SERVER_TOKEN)")
+	token := fs.String("token", os.Getenv("EVUEDIT_SERVER_TOKEN"), "server admin bearer token (or set EVUEDIT_SERVER_TOKEN)")
 	maxUpload := fs.Int64("max-upload-bytes", defaultMaxUpload, "maximum total request body size")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -148,6 +148,7 @@ type serverJob struct {
 	mu              sync.Mutex
 	id              string
 	module          string
+	ownerTokenID    string
 	state           string
 	createdAt       time.Time
 	startedAt       *time.Time
@@ -289,16 +290,19 @@ func (j *serverJob) subscribe(after int64) ([]jobEvent, chan jobEvent, func()) {
 }
 
 type jobService struct {
-	options   serverOptions
-	outputDir string
-	tools     map[string]Tool
-	modules   map[string]plannerTool
-	queue     chan *serverJob
-	rootCtx   context.Context
-	cancel    context.CancelFunc
-	mu        sync.RWMutex
-	plannerMu sync.Mutex
-	jobs      map[string]*serverJob
+	options       serverOptions
+	outputDir     string
+	tools         map[string]Tool
+	modules       map[string]plannerTool
+	queue         chan *serverJob
+	rootCtx       context.Context
+	cancel        context.CancelFunc
+	mu            sync.RWMutex
+	plannerMu     sync.Mutex
+	jobs          map[string]*serverJob
+	tokenMu       sync.RWMutex
+	issuedTokens  map[string]issuedToken
+	tokenStoreErr error
 }
 
 func newJobService(options serverOptions) *jobService {
@@ -312,8 +316,9 @@ func newJobService(options serverOptions) *jobService {
 		outputDir: filepath.Join(options.dataDir, "evueditout"),
 		tools:     toolMap, modules: make(map[string]plannerTool),
 		queue: make(chan *serverJob, 32), rootCtx: ctx, cancel: cancel,
-		jobs: make(map[string]*serverJob),
+		jobs: make(map[string]*serverJob), issuedTokens: make(map[string]issuedToken),
 	}
+	service.tokenStoreErr = service.loadIssuedTokens()
 	for _, module := range plannerModules {
 		definitions, err := loadPlannerTools(module.Name)
 		if err == nil && len(definitions) > 0 {
@@ -350,11 +355,17 @@ func (s *jobService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "route not found")
 		return
 	}
-	if !s.authorized(r) {
+	if r.URL.Path == "/v1/admin/tokens" || strings.HasPrefix(r.URL.Path, "/v1/admin/tokens/") {
+		s.adminTokens(w, r)
+		return
+	}
+	principal, ok := s.authenticatedPrincipal(r)
+	if !ok {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "valid bearer token required")
 		return
 	}
+	r = r.WithContext(context.WithValue(r.Context(), authPrincipalContextKey{}, principal))
 	switch r.URL.Path {
 	case "/v1/health":
 		if r.Method != http.MethodGet {
@@ -385,14 +396,44 @@ func (s *jobService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *jobService) authorized(r *http.Request) bool {
+func bearerToken(r *http.Request) string {
 	const prefix = "Bearer "
 	header := r.Header.Get("Authorization")
 	if !strings.HasPrefix(header, prefix) {
-		return false
+		return ""
 	}
-	provided := strings.TrimSpace(strings.TrimPrefix(header, prefix))
+	return strings.TrimSpace(strings.TrimPrefix(header, prefix))
+}
+
+func (s *jobService) adminAuthorized(r *http.Request) bool {
+	provided := bearerToken(r)
 	return len(provided) == len(s.options.token) && subtle.ConstantTimeCompare([]byte(provided), []byte(s.options.token)) == 1
+}
+
+func (s *jobService) authenticatedPrincipal(r *http.Request) (string, bool) {
+	provided := bearerToken(r)
+	if provided == "" {
+		return "", false
+	}
+	if len(provided) == len(s.options.token) && subtle.ConstantTimeCompare([]byte(provided), []byte(s.options.token)) == 1 {
+		return "admin", true
+	}
+	providedHash := tokenHash(provided)
+	s.tokenMu.RLock()
+	defer s.tokenMu.RUnlock()
+	if s.tokenStoreErr != nil {
+		return "", false
+	}
+	now := time.Now().UTC()
+	for _, record := range s.issuedTokens {
+		if record.RevokedAt != nil || !now.Before(record.ExpiresAt) {
+			continue
+		}
+		if subtle.ConstantTimeCompare([]byte(providedHash), []byte(record.Hash)) == 1 {
+			return record.ID, true
+		}
+	}
+	return "", false
 }
 
 func (s *jobService) capabilities(w http.ResponseWriter) {
@@ -445,7 +486,7 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	args := make([]string, 0, 8)
 	if request.Session != "" {
-		args = append(args, "--session", request.Session)
+		args = append(args, "--session", scopedPlannerSession(requestPrincipal(r.Context()), request.Session))
 	}
 	if request.Modules != "" {
 		args = append(args, "--module", request.Modules)
@@ -623,6 +664,7 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job := newServerJob(s.rootCtx, id, module, workspace)
+	job.ownerTokenID = requestPrincipal(r.Context())
 	optionsData, err := json.Marshal(map[string][]string{"args": toolArgs})
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "options_error", "could not encode validated job options")
@@ -792,6 +834,11 @@ func (s *jobService) routeJob(w http.ResponseWriter, r *http.Request) {
 	}
 	job := s.getJob(parts[2])
 	if job == nil {
+		writeAPIError(w, http.StatusNotFound, "job_not_found", "job does not exist or has expired")
+		return
+	}
+	principal := requestPrincipal(r.Context())
+	if principal != "admin" && principal != job.ownerTokenID {
 		writeAPIError(w, http.StatusNotFound, "job_not_found", "job does not exist or has expired")
 		return
 	}

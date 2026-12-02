@@ -1,6 +1,6 @@
 {
   "name": "@evaevilp/evuedit-client",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Node.js client for the evuedit processing server",
   "keywords": [
     "evuedit",

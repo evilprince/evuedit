@@ -185,12 +185,13 @@ export class EvueditJob {
 }
 
 export class EvueditClient {
-  constructor({ baseURL, token, timeout = 30000, fetchImpl = globalThis.fetch } = {}) {
+  constructor({ baseURL, token, adminToken, timeout = 30000, fetchImpl = globalThis.fetch } = {}) {
     if (!baseURL) throw new TypeError('baseURL is required');
-    if (!token) throw new TypeError('token is required');
+    if (!token && !adminToken) throw new TypeError('token or adminToken is required');
     if (typeof fetchImpl !== 'function') throw new TypeError('a Fetch-compatible implementation is required');
     this.baseURL = baseURL.endsWith('/') ? baseURL : `${baseURL}/`;
-    this.token = token;
+    this.token = token ?? adminToken;
+    this.adminToken = adminToken;
     this.timeout = timeout;
     this.fetch = fetchImpl;
   }
@@ -201,6 +202,31 @@ export class EvueditClient {
 
   capabilities(callback) {
     return withCallback(this._request('/v1/capabilities'), callback);
+  }
+
+  createToken({ name, expiresIn, expiresAt } = {}, callback) {
+    if (!this.adminToken) throw new TypeError('adminToken is required to create client tokens');
+    const promise = this._request('/v1/admin/tokens', {
+      method: 'POST',
+      body: { name, ...(expiresIn === undefined ? {} : { expiresIn }), ...(expiresAt === undefined ? {} : { expiresAt }) },
+      authToken: this.adminToken
+    });
+    return withCallback(promise, callback);
+  }
+
+  listTokens(callback) {
+    if (!this.adminToken) throw new TypeError('adminToken is required to list client tokens');
+    return withCallback(this._request('/v1/admin/tokens', { authToken: this.adminToken }), callback);
+  }
+
+  revokeToken(tokenId, callback) {
+    if (!this.adminToken) throw new TypeError('adminToken is required to revoke client tokens');
+    if (typeof tokenId !== 'string' || !tokenId.trim()) throw new TypeError('tokenId is required');
+    const promise = this._request(`/v1/admin/tokens/${encodeURIComponent(tokenId)}`, {
+      method: 'DELETE',
+      authToken: this.adminToken
+    });
+    return withCallback(promise, callback);
   }
 
   plan({ query, session, modules, model, signal, timeout = 180000 } = {}, callback) {
@@ -341,11 +367,11 @@ export class EvueditClient {
     });
   }
 
-  async _request(path, { method = 'GET', body, signal, headers = {} } = {}) {
+  async _request(path, { method = 'GET', body, signal, headers = {}, authToken = this.token } = {}) {
     const response = await this.fetch(new URL(path, this.baseURL), {
       method,
       body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { Authorization: `Bearer ${this.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
+      headers: { Authorization: `Bearer ${authToken}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
       signal
     });
     const text = await response.text();

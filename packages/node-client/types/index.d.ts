@@ -2,9 +2,34 @@ import { EventEmitter } from 'node:events';
 
 export interface ClientOptions {
   baseURL: string;
-  token: string;
+  /** Client token for normal API calls. Use adminToken for token-management calls. */
+  token?: string;
+  /** Server admin credential. Keep this on your backend; never expose it in browser code. */
+  adminToken?: string;
   timeout?: number;
   fetchImpl?: typeof fetch;
+}
+
+export interface CreateTokenOptions {
+  name: string;
+  /** Token lifetime in seconds (60 seconds through 10 years). */
+  expiresIn?: number;
+  /** Absolute expiry timestamp in RFC3339/ISO 8601 format. */
+  expiresAt?: string | Date;
+}
+
+export interface ClientToken {
+  id: string;
+  name: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt?: string;
+  /** Only returned once, by createToken(). */
+  token?: string;
+}
+
+export interface CreatedClientToken extends ClientToken {
+  token: string;
 }
 
 export interface SubmitJobOptions {
@@ -98,6 +123,9 @@ export class EvueditClient {
   constructor(options: ClientOptions);
   health(callback?: NodeCallback<Record<string, unknown>>): Promise<Record<string, unknown>> | void;
   capabilities(callback?: NodeCallback<Record<string, unknown>>): Promise<Record<string, unknown>> | void;
+  createToken(options: CreateTokenOptions, callback?: NodeCallback<CreatedClientToken>): Promise<CreatedClientToken> | void;
+  listTokens(callback?: NodeCallback<{ tokens: ClientToken[] }>): Promise<{ tokens: ClientToken[] }> | void;
+  revokeToken(tokenId: string, callback?: NodeCallback<ClientToken>): Promise<ClientToken> | void;
   plan(options: PlanOptions, callback?: NodeCallback<PlanResult>): Promise<PlanResult> | void;
   submitJob(options: SubmitJobOptions, callback?: NodeCallback<EvueditJob>): Promise<EvueditJob> | void;
 }
