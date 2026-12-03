@@ -43,6 +43,8 @@ export interface PlanOptions {
   query: string;
   /** Optional caller-chosen conversation key, for example "campaign-42". */
   session?: string;
+  /** Skip module routing and plan directly within the selected agent's module tools. Currently: image or video. */
+  agent?: 'image' | 'video';
   modules?: string;
   model?: string;
   timeout?: number;

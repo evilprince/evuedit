@@ -484,6 +484,7 @@ type agentPlanRequest struct {
 	Query     string `json:"query"`
 	Session   string `json:"session,omitempty"`
 	Modules   string `json:"modules,omitempty"`
+	Agent     string `json:"agent,omitempty"`
 	Model     string `json:"model,omitempty"`
 }
 
@@ -514,6 +515,9 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if request.Modules != "" {
 		args = append(args, "--module", request.Modules)
+	}
+	if request.Agent != "" {
+		args = append(args, "--agent", request.Agent)
 	}
 	if request.Model != "" {
 		args = append(args, "--model", request.Model)

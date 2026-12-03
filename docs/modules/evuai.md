@@ -11,7 +11,16 @@ export OPENAI_API_KEY="your-openai-api-key"
 evuai "make a warm thumbnail from ./dish.jpg with the headline FRESH OFF THE GRILL"
 ```
 
-The planner first sends the query with a compact list of module descriptions. If a module matches, it then sends the query with only that module's function schema. Use `--module evuthumb,evufilters` to restrict the available module choices or `--model <model-id>` to select an OpenAI model. The default model is `OPENAI_MODEL` or `gpt-6.1-terra`.
+By default, the planner first sends the query with a compact list of module descriptions. If a module matches, it then sends the query with only that module's function schema. Use `--module evuthumb,evufilters` to restrict the available module choices or `--model <model-id>` to select an OpenAI model. The default model is `OPENAI_MODEL` or `gpt-6.1-terra`.
+
+If you already know which agent should handle the request, pass `--agent image` or `--agent video`. This skips the module-routing request and sends that agent's module schemas to OpenAI in one planning request. The image agent includes `evufilters`, `evubgrm`, `evuthumb`, and `evuads`; the video agent includes `preset` and `evumotion`. You can further narrow the agent with `--module`:
+
+```sh
+evuai --agent image "make a thumbnail from ./dish.jpg with headline FRESH OFF THE GRILL"
+evuai --agent video --module evumotion "animate ./dish.jpg with a short headline"
+```
+
+The planner returns the selected module's proposed CLI arguments; it does not execute the command. Without `--agent`, the original automatic module-routing flow is used.
 
 Background-removal requests can select `evubgrm` and prepare a command such as `evuedit --module evubgrm --file ./product.jpg --output product-cutout.png`. See the [evubgrm guide](evubgrm.md) for its local runtime and model setup. As with all planner suggestions, `evuai` prints the command for review and does not execute it.
 

@@ -21,7 +21,7 @@ import (
 var plannerSchemas embed.FS
 
 const moduleSelectionInstructions = `Select the single evuedit module that best matches the user's request. Use the select_evuedit_module function and briefly explain the match. Choose "none" if no module can perform the request. Do not create CLI arguments in this step.`
-const argumentPlanningInstructions = `You are the evuedit CLI planner. Return arguments for the selected module that satisfy its function schema. Do not invent options or execute commands. If needed information is missing, explain that in plain text.`
+const argumentPlanningInstructions = `You are the evuedit CLI planner. Use exactly one provided module function schema to prepare CLI arguments. Return arguments that satisfy the chosen function schema. Do not invent options or execute commands. If needed information is missing, explain that in plain text.`
 
 type plannerModule struct {
 	Name        string
@@ -35,6 +35,16 @@ var plannerModules = []plannerModule{
 	{Name: "evuthumb", Description: "Create YouTube, Instagram, or Facebook thumbnails from an image using a built-in template; supports regular headlines or structured JSON content with branding, rich text, and overlay assets. Server deployments can publish generated images to a configured Bunny CDN."},
 	{Name: "evumotion", Description: "Create a short animated portrait video from a still image, headline, and motion template."},
 	{Name: "evuads", Description: "Generate image assets for Google Ads campaign types, with optional logo assets."},
+}
+
+type plannerAgent struct {
+	Name    string
+	Modules []string
+}
+
+var plannerAgents = []plannerAgent{
+	{Name: "image", Modules: []string{"evufilters", "evubgrm", "evuthumb", "evuads"}},
+	{Name: "video", Modules: []string{"preset", "evumotion"}},
 }
 
 type plannerTool struct {
@@ -81,6 +91,7 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 	}
 	query := fs.String("query", "", "Natural-language editing request (or pass it as a positional argument)")
 	modules := fs.String("module", "", "Comma-separated modules to consider (default: all modules)")
+	agentName := fs.String("agent", "", "Use one agent directly (image or video), skipping module routing")
 	sessionName := fs.String("session", "", "Continue a named local conversation session")
 	model := fs.String("model", "", "OpenAI model (default: OPENAI_MODEL or gpt-6.1-terra)")
 	hfModel := fs.String("hf-model", "", "Hugging Face fallback model (default: HF_MODEL or openai/gpt-oss-120b:cheapest)")
@@ -114,6 +125,12 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if strings.TrimSpace(*agentName) != "" {
+		availableModules, err = modulesForPlannerAgent(*agentName, availableModules)
+		if err != nil {
+			return err
+		}
+	}
 	chosenModel := strings.TrimSpace(*model)
 	if chosenModel == "" {
 		chosenModel = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
@@ -134,6 +151,29 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 	for _, module := range availableModules {
 		moduleList = append(moduleList, module.Name)
 		fmt.Fprintf(&moduleDescriptions, "- %s: %s\n", module.Name, module.Description)
+	}
+	if strings.TrimSpace(*agentName) != "" {
+		selectedTools, err := loadPlannerTools(plannerModuleNames(availableModules))
+		if err != nil {
+			return err
+		}
+		agent := strings.ToLower(strings.TrimSpace(*agentName))
+		input := formatSessionInput(session, fmt.Sprintf("The user selected the %s agent. Choose the most suitable module function from the provided tools and return its CLI arguments. Current user request:\n%s", agent, *query))
+		response, err := callPlannerAPI(apiKey, plannerRequest{
+			Model: chosenModel, Instructions: argumentPlanningInstructions, Input: input,
+			Tools: selectedTools, ToolChoice: "auto", ParallelToolCalls: false,
+		})
+		if err != nil {
+			return fmt.Errorf("plan %s agent arguments: %w", agent, err)
+		}
+		if !hasPlannerFunctionCall(response) {
+			return processHuggingFaceWithSession(session, *query, chosenHFModel, strings.TrimSpace(os.Getenv("HF_TOKEN")), responseText(response), stdout)
+		}
+		fmt.Fprintf(stdout, "Selected agent: %s\n", agent)
+		if err := printPlannerResult(stdout, response); err != nil {
+			return err
+		}
+		return savePlannerSessionTurn(session, *query, "agent:"+agent, summarizePlannerResponse(response))
 	}
 	selectionInput := formatSessionInput(session, "Available evuedit modules:\n"+moduleDescriptions.String()+"\nCurrent user request:\n"+*query)
 	selectionResponse, err := callPlannerAPI(apiKey, plannerRequest{
@@ -171,6 +211,55 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	return savePlannerSessionTurn(session, *query, selection.Module, summarizePlannerResponse(argumentResponse))
+}
+
+func modulesForPlannerAgent(agentName string, allowed []plannerModule) ([]plannerModule, error) {
+	name := strings.ToLower(strings.TrimSpace(agentName))
+	var agent *plannerAgent
+	for i := range plannerAgents {
+		if plannerAgents[i].Name == name {
+			agent = &plannerAgents[i]
+			break
+		}
+	}
+	if agent == nil {
+		return nil, fmt.Errorf("unknown agent %q; available agents: image, video", agentName)
+	}
+	allowedSet := make(map[string]bool, len(allowed))
+	for _, module := range allowed {
+		allowedSet[module.Name] = true
+	}
+	agentSet := make(map[string]bool, len(agent.Modules))
+	for _, module := range agent.Modules {
+		agentSet[module] = true
+	}
+	var result []plannerModule
+	for _, module := range plannerModules {
+		if agentSet[module.Name] && allowedSet[module.Name] {
+			result = append(result, module)
+		}
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("agent %q has no modules after applying --module", name)
+	}
+	return result, nil
+}
+
+func plannerModuleNames(modules []plannerModule) string {
+	names := make([]string, 0, len(modules))
+	for _, module := range modules {
+		names = append(names, module.Name)
+	}
+	return strings.Join(names, ",")
+}
+
+func hasPlannerFunctionCall(response plannerResponse) bool {
+	for _, item := range response.Output {
+		if item.Type == "function_call" {
+			return true
+		}
+	}
+	return false
 }
 
 func processHuggingFaceWithSession(session *plannerSession, query, model, token, routerNote string, stdout io.Writer) error {

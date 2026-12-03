@@ -51,13 +51,15 @@ test('plan connects with bearer auth and sends the caller session', async (t) =>
 
   const result = await fixture.client.plan({
     query: 'make this thumbnail square',
-    session: 'campaign-42'
+    session: 'campaign-42',
+    agent: 'image'
   });
   const { message, authorization } = await requested;
   assert.equal(authorization, 'Bearer test-token');
   assert.equal(message.type, 'plan');
   assert.equal(message.query, 'make this thumbnail square');
   assert.equal(message.session, 'campaign-42');
+  assert.equal(message.agent, 'image');
   assert.equal(result.requestId, message.requestId);
   assert.equal(result.output, 'Suggested module: evuthumb');
 });
@@ -71,6 +73,11 @@ test('plan rejects an unauthorized WebSocket handshake', async (t) => {
     fixture.client.plan({ query: 'create a thumbnail' }),
     (error) => error instanceof EvueditAPIError && error.status === 401
   );
+});
+
+test('plan only accepts supported agent names', async () => {
+  const client = new EvueditClient({ baseURL: 'http://127.0.0.1:1', token: 'test-token' });
+  await assert.rejects(client.plan({ query: 'make an image', agent: 'social' }), /agent must be image or video/);
 });
 
 test('plan abort closes the WebSocket and rejects the request', async (t) => {

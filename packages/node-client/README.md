@@ -68,11 +68,12 @@ console.log(await client.health());
 
 ## Plan with a conversation session
 
-`plan()` uses the authenticated WebSocket endpoint and can pass a caller-chosen session name to the server-side `evuai` planner. Set `OPENAI_API_KEY` in the server environment. Reuse the same session name for follow-up requests; use a different name to start a separate conversation.
+`plan()` uses the authenticated WebSocket endpoint and can pass a caller-chosen session name to the server-side `evuai` planner. Set `OPENAI_API_KEY` in the server environment. Reuse the same session name for follow-up requests; use a different name to start a separate conversation. Set `agent` to `image` or `video` when the caller already knows the task area; this skips the module-routing request and lets the planner choose among that agent's module tools. Omitting `agent` keeps automatic routing.
 
 ```js
 const first = await client.plan({
   session: 'campaign-42',
+  agent: 'image',
   query: 'make a warm YouTube thumbnail from ./dish.jpg with headline FRESH OFF THE GRILL'
 });
 console.log(first.output);

@@ -229,14 +229,15 @@ export class EvueditClient {
     return withCallback(promise, callback);
   }
 
-  plan({ query, session, modules, model, signal, timeout = 180000 } = {}, callback) {
-    const promise = this._plan({ query, session, modules, model, signal, timeout });
+  plan({ query, session, modules, agent, model, signal, timeout = 180000 } = {}, callback) {
+    const promise = this._plan({ query, session, modules, agent, model, signal, timeout });
     return withCallback(promise, callback);
   }
 
-  async _plan({ query, session, modules, model, signal, timeout }) {
+  async _plan({ query, session, modules, agent, model, signal, timeout }) {
     if (typeof query !== 'string' || !query.trim()) throw new TypeError('query is required');
     if (session !== undefined && (typeof session !== 'string' || !session.trim())) throw new TypeError('session must be a non-empty string when provided');
+    if (agent !== undefined && !['image', 'video'].includes(agent)) throw new TypeError('agent must be image or video when provided');
     if (signal?.aborted) throw signal.reason ?? new Error('Planning request was aborted');
     const requestId = randomUUID();
     const url = toAgentWebSocketURL(this.baseURL);
@@ -263,7 +264,7 @@ export class EvueditClient {
       };
       signal?.addEventListener('abort', onAbort, { once: true });
       socket.on('open', () => {
-        socket.send(JSON.stringify({ type: 'plan', requestId, query, session, modules, model }));
+        socket.send(JSON.stringify({ type: 'plan', requestId, query, session, modules, agent, model }));
       });
       socket.on('message', (raw) => {
         let message;
