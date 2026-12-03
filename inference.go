@@ -1,0 +1,566 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"image"
+	_ "image/jpeg"
+	"image/png"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+//go:embed inference_capabilities.json
+var inferenceRegistryFS embed.FS
+
+const (
+	defaultInferenceRegistry = "inference_capabilities.json"
+	defaultInferenceRouter   = "https://router.huggingface.co"
+)
+
+type inferenceRegistry struct {
+	Version      int                   `json:"version"`
+	Capabilities []inferenceCapability `json:"capabilities"`
+}
+
+type inferenceCapability struct {
+	Name            string          `json:"name"`
+	Description     string          `json:"description"`
+	Task            string          `json:"task"`
+	Provider        string          `json:"provider"`
+	Model           string          `json:"model"`
+	ProviderModelID string          `json:"providerModelID"`
+	Enabled         bool            `json:"enabled"`
+	Inputs          []string        `json:"inputs"`
+	Settings        []string        `json:"settings"`
+	Limits          inferenceLimits `json:"limits"`
+	LicenseNotes    string          `json:"licenseNotes"`
+	EstimatedCost   *float64        `json:"estimatedCostUSD"`
+}
+
+type inferenceLimits struct {
+	PromptCharacters  int   `json:"promptCharacters"`
+	MinDimension      int   `json:"minDimension"`
+	MaxDimension      int   `json:"maxDimension"`
+	DimensionMultiple int   `json:"dimensionMultiple"`
+	MaxPixels         int   `json:"maxPixels"`
+	MaxOutputBytes    int64 `json:"maxOutputBytes"`
+	TimeoutSeconds    int   `json:"timeoutSeconds"`
+	RetryUnavailable  int   `json:"retryUnavailable"`
+}
+
+type inferenceRequest struct {
+	Prompt string `json:"prompt"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+type inferenceResult struct {
+	Image        []byte
+	ContentType  string
+	Provider     string
+	Model        string
+	Duration     time.Duration
+	RequestID    string
+	EstimatedUSD *float64
+}
+
+type inferenceProvider interface {
+	Generate(context.Context, inferenceCapability, inferenceRequest) (inferenceResult, error)
+}
+
+type huggingFaceInferenceProvider struct {
+	client    *http.Client
+	routerURL string
+}
+
+type inferenceTool struct {
+	provider inferenceProvider
+}
+
+func (inferenceTool) Name() string { return "evuinference" }
+func (inferenceTool) Description() string {
+	return "generate images through configured inference capabilities"
+}
+func (tool inferenceTool) Run(args []string, stdout, stderr io.Writer) error {
+	return tool.RunContext(context.Background(), args, stdout, stderr)
+}
+
+func (tool inferenceTool) RunContext(parent context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("evuinference", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	prompt := fs.String("prompt", "", "image description prompt")
+	width := fs.Int("width", 1024, "output width (256-1024, multiple of 64)")
+	height := fs.Int("height", 1024, "output height (256-1024, multiple of 64)")
+	output := fs.String("output", "generated-image.png", "output PNG filename written under ~/evueditout")
+	check := fs.Bool("check", false, "verify configured Hugging Face provider/model availability without generating an image")
+	fs.Usage = func() { printInferenceHelp(stdout) }
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	registry, err := loadInferenceRegistry()
+	if err != nil {
+		return err
+	}
+	capability, ok := findInferenceCapability(registry, "generate_image")
+	if !ok || !capability.Enabled {
+		return errors.New("inference capability generate_image is disabled or unavailable")
+	}
+	if *check {
+		if strings.TrimSpace(*prompt) != "" || *width != 1024 || *height != 1024 || *output != "generated-image.png" {
+			return errors.New("--check cannot be combined with generation options")
+		}
+		if err := verifyHuggingFaceProviderMapping(parent, capability); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Inference capability ready: %s provider=%s model=%s route=%s\n", capability.Name, capability.Provider, capability.Model, capability.ProviderModelID)
+		return nil
+	}
+	request := inferenceRequest{Prompt: *prompt, Width: *width, Height: *height}
+	if err := validateInferenceRequest(capability, request); err != nil {
+		return err
+	}
+	if !safeInferenceFilename(*output) || strings.ToLower(filepath.Ext(*output)) != ".png" {
+		return errors.New("--output must be a PNG filename only")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("resolve home directory: %w", err)
+	}
+	outputDir := filepath.Join(home, "evueditout")
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		return fmt.Errorf("create output directory: %w", err)
+	}
+	outputPath := filepath.Join(outputDir, *output)
+	if _, err := os.Stat(outputPath); err == nil {
+		return fmt.Errorf("output file already exists: %s", *output)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	provider := tool.provider
+	if provider == nil {
+		provider, err = configuredInferenceProvider(capability)
+		if err != nil {
+			return err
+		}
+	}
+	started := time.Now()
+	fmt.Fprintf(stdout, "Inference started: capability=%s provider=%s model=%s\n", capability.Name, capability.Provider, capability.Model)
+	result, err := provider.Generate(parent, capability, request)
+	duration := time.Since(started)
+	if err != nil {
+		fmt.Fprintf(stdout, "Inference failed: capability=%s provider=%s model=%s duration=%s cost=not-reported\n", capability.Name, capability.Provider, capability.Model, duration.Round(time.Millisecond))
+		return err
+	}
+	if int64(len(result.Image)) > capability.Limits.MaxOutputBytes {
+		return fmt.Errorf("inference output exceeds the configured %d-byte limit", capability.Limits.MaxOutputBytes)
+	}
+	pngData, err := normalizePNG(result.Image)
+	if err != nil {
+		return err
+	}
+	if int64(len(pngData)) > capability.Limits.MaxOutputBytes {
+		return fmt.Errorf("inference output exceeds the configured %d-byte limit", capability.Limits.MaxOutputBytes)
+	}
+	file, err := os.OpenFile(outputPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("output file already exists: %s", *output)
+		}
+		return fmt.Errorf("create output file: %w", err)
+	}
+	if _, err := file.Write(pngData); err != nil {
+		file.Close()
+		os.Remove(outputPath)
+		return fmt.Errorf("write output image: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		os.Remove(outputPath)
+		return fmt.Errorf("close output image: %w", err)
+	}
+	fmt.Fprintf(stdout, "Generated image: %s\nInference completed: capability=%s provider=%s model=%s duration=%s %s request_id=%s\n", outputPath, capability.Name, result.Provider, result.Model, duration.Round(time.Millisecond), inferenceCostLabel(result.EstimatedUSD), result.RequestID)
+	return nil
+}
+
+func inferenceCostLabel(estimatedUSD *float64) string {
+	if estimatedUSD == nil {
+		return "cost=not-reported"
+	}
+	return fmt.Sprintf("estimated_cost_usd=%.6f", *estimatedUSD)
+}
+
+func loadInferenceRegistry() (inferenceRegistry, error) {
+	registryPath := strings.TrimSpace(os.Getenv("EVUEDIT_INFERENCE_REGISTRY"))
+	var data []byte
+	var err error
+	if registryPath != "" {
+		data, err = os.ReadFile(registryPath)
+	} else {
+		data, err = inferenceRegistryFS.ReadFile(defaultInferenceRegistry)
+	}
+	if err != nil {
+		return inferenceRegistry{}, fmt.Errorf("read inference registry: %w", err)
+	}
+	var registry inferenceRegistry
+	if err := json.Unmarshal(data, &registry); err != nil {
+		return registry, fmt.Errorf("parse inference registry: %w", err)
+	}
+	if registry.Version != 1 || len(registry.Capabilities) == 0 {
+		return registry, errors.New("inference registry must have version 1 and at least one capability")
+	}
+	seen := make(map[string]bool, len(registry.Capabilities))
+	for _, capability := range registry.Capabilities {
+		if err := validateInferenceCapability(capability); err != nil {
+			return registry, fmt.Errorf("invalid inference capability %q: %w", capability.Name, err)
+		}
+		if seen[capability.Name] {
+			return registry, fmt.Errorf("duplicate inference capability %q", capability.Name)
+		}
+		seen[capability.Name] = true
+	}
+	return registry, nil
+}
+
+var inferenceIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/-]{2,255}$`)
+
+func validateInferenceCapability(capability inferenceCapability) error {
+	if strings.TrimSpace(capability.Name) == "" || strings.TrimSpace(capability.Description) == "" || capability.Task == "" || capability.Provider == "" {
+		return errors.New("name, description, task, and provider are required")
+	}
+	if capability.Provider != "fal-ai" {
+		return fmt.Errorf("provider %q has no configured adapter", capability.Provider)
+	}
+	if !inferenceIDPattern.MatchString(capability.Model) || !strings.Contains(capability.Model, "/") {
+		return errors.New("model must be a Hugging Face model ID, not a URL or free-form endpoint")
+	}
+	if !inferenceIDPattern.MatchString(capability.ProviderModelID) || !strings.HasPrefix(capability.ProviderModelID, "fal-ai/") {
+		return errors.New("providerModelID must be a valid fal-ai route ID")
+	}
+	for _, id := range []string{capability.Model, capability.ProviderModelID} {
+		for _, segment := range strings.Split(id, "/") {
+			if segment == "" || segment == "." || segment == ".." {
+				return errors.New("model IDs must not contain empty or traversal path segments")
+			}
+		}
+	}
+	limits := capability.Limits
+	if capability.Task != "text-to-image" || limits.PromptCharacters < 1 || limits.MinDimension < 1 || limits.MaxDimension < limits.MinDimension || limits.DimensionMultiple < 1 || limits.MaxPixels < 1 || limits.MaxOutputBytes < 1 || limits.TimeoutSeconds < 1 || limits.TimeoutSeconds > 600 || limits.RetryUnavailable < 0 || limits.RetryUnavailable > 2 {
+		return errors.New("unsupported task or invalid limits")
+	}
+	return nil
+}
+
+func findInferenceCapability(registry inferenceRegistry, name string) (inferenceCapability, bool) {
+	for _, capability := range registry.Capabilities {
+		if capability.Name == name {
+			return capability, true
+		}
+	}
+	return inferenceCapability{}, false
+}
+
+func inferenceCapabilityEnabled(name string) (bool, error) {
+	registry, err := loadInferenceRegistry()
+	if err != nil {
+		return false, err
+	}
+	capability, exists := findInferenceCapability(registry, name)
+	return exists && capability.Enabled && strings.TrimSpace(os.Getenv("HF_TOKEN")) != "", nil
+}
+
+func validateInferenceRequest(capability inferenceCapability, request inferenceRequest) error {
+	if strings.TrimSpace(request.Prompt) == "" || len([]rune(request.Prompt)) > capability.Limits.PromptCharacters {
+		return fmt.Errorf("prompt must be non-empty and at most %d characters", capability.Limits.PromptCharacters)
+	}
+	for label, dimension := range map[string]int{"width": request.Width, "height": request.Height} {
+		if dimension < capability.Limits.MinDimension || dimension > capability.Limits.MaxDimension || dimension%capability.Limits.DimensionMultiple != 0 {
+			return fmt.Errorf("%s must be between %d and %d and divisible by %d", label, capability.Limits.MinDimension, capability.Limits.MaxDimension, capability.Limits.DimensionMultiple)
+		}
+	}
+	if request.Width > capability.Limits.MaxPixels/request.Height {
+		return fmt.Errorf("requested dimensions exceed the configured %d-pixel limit", capability.Limits.MaxPixels)
+	}
+	return nil
+}
+
+func configuredInferenceProvider(capability inferenceCapability) (inferenceProvider, error) {
+	token := strings.TrimSpace(os.Getenv("HF_TOKEN"))
+	if token == "" {
+		return nil, errors.New("HF_TOKEN is required for the configured Hugging Face inference provider")
+	}
+	return huggingFaceInferenceProvider{
+		client: &http.Client{
+			Timeout: time.Duration(capability.Limits.TimeoutSeconds) * time.Second,
+			CheckRedirect: func(request *http.Request, _ []*http.Request) error {
+				if request.URL.Scheme != "https" || request.URL.Hostname() != "router.huggingface.co" {
+					return errors.New("Hugging Face inference redirect is not allowed")
+				}
+				return nil
+			},
+		},
+		routerURL: defaultInferenceRouter,
+	}, nil
+}
+
+func verifyHuggingFaceProviderMapping(parent context.Context, capability inferenceCapability) error {
+	if strings.TrimSpace(os.Getenv("HF_TOKEN")) == "" {
+		return errors.New("HF_TOKEN is required to verify the configured Hugging Face provider/model mapping")
+	}
+	return verifyHuggingFaceProviderMappingAt(parent, capability, "https://huggingface.co", &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(request *http.Request, _ []*http.Request) error {
+			if request.URL.Scheme != "https" || request.URL.Hostname() != "huggingface.co" {
+				return errors.New("Hugging Face model metadata redirect is not allowed")
+			}
+			return nil
+		},
+	})
+}
+
+func verifyHuggingFaceProviderMappingAt(parent context.Context, capability inferenceCapability, hubURL string, client *http.Client) error {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	query := url.Values{"expand[]": {"inferenceProviderMapping"}}
+	endpoint := strings.TrimRight(hubURL, "/") + "/api/models/" + capability.Model + "?" + query.Encode()
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("create Hugging Face model check: %w", err)
+	}
+	if token := strings.TrimSpace(os.Getenv("HF_TOKEN")); token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("check Hugging Face model availability: %w", err)
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
+	if err != nil {
+		return fmt.Errorf("read Hugging Face model metadata: %w", err)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("Hugging Face model metadata returned %s: %s", response.Status, strings.TrimSpace(string(data)))
+	}
+	var metadata struct {
+		InferenceProviderMapping map[string]struct {
+			Status     string `json:"status"`
+			ProviderID string `json:"providerId"`
+		} `json:"inferenceProviderMapping"`
+	}
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		return fmt.Errorf("parse Hugging Face model metadata: %w", err)
+	}
+	mapping, exists := metadata.InferenceProviderMapping[capability.Provider]
+	if !exists {
+		return fmt.Errorf("model %q is not currently listed for provider %q", capability.Model, capability.Provider)
+	}
+	if mapping.Status != "live" {
+		return fmt.Errorf("model %q provider %q status is %q, expected live", capability.Model, capability.Provider, mapping.Status)
+	}
+	if mapping.ProviderID != capability.ProviderModelID {
+		return fmt.Errorf("configured route %q does not match Hugging Face provider route %q for model %q", capability.ProviderModelID, mapping.ProviderID, capability.Model)
+	}
+	return nil
+}
+
+func (provider huggingFaceInferenceProvider) Generate(parent context.Context, capability inferenceCapability, request inferenceRequest) (inferenceResult, error) {
+	if provider.client == nil {
+		provider.client = http.DefaultClient
+	}
+	router := strings.TrimRight(provider.routerURL, "/")
+	endpoint := router + "/" + url.PathEscape(capability.Provider) + "/" + strings.TrimLeft(capability.ProviderModelID, "/")
+	requestBody, err := json.Marshal(map[string]any{
+		"prompt":                request.Prompt,
+		"image_size":            map[string]int{"width": request.Width, "height": request.Height},
+		"num_inference_steps":   4,
+		"num_images":            1,
+		"enable_safety_checker": true,
+		"output_format":         "png",
+		"sync_mode":             true,
+	})
+	if err != nil {
+		return inferenceResult{}, fmt.Errorf("encode inference request: %w", err)
+	}
+	started := time.Now()
+	var response *http.Response
+	var responseCancel context.CancelFunc
+	for attempt := 0; attempt <= capability.Limits.RetryUnavailable; attempt++ {
+		ctx, cancel := context.WithTimeout(parent, time.Duration(capability.Limits.TimeoutSeconds)*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(requestBody))
+		if err != nil {
+			cancel()
+			return inferenceResult{}, fmt.Errorf("create Hugging Face request: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(os.Getenv("HF_TOKEN")))
+		req.Header.Set("Content-Type", "application/json")
+		response, err = provider.client.Do(req)
+		if err != nil {
+			cancel()
+			return inferenceResult{}, fmt.Errorf("call Hugging Face Inference Provider %s: %w", capability.Provider, err)
+		}
+		if response.StatusCode != http.StatusServiceUnavailable || attempt >= capability.Limits.RetryUnavailable {
+			responseCancel = cancel
+			break
+		}
+		io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+		response.Body.Close()
+		cancel()
+		select {
+		case <-parent.Done():
+			return inferenceResult{}, parent.Err()
+		case <-time.After(time.Duration(attempt+1) * time.Second):
+		}
+	}
+	defer responseCancel()
+	defer response.Body.Close()
+	responseData, err := io.ReadAll(io.LimitReader(response.Body, capability.Limits.MaxOutputBytes+(4<<20)))
+	if err != nil {
+		return inferenceResult{}, fmt.Errorf("read Hugging Face inference response: %w", err)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		message := strings.TrimSpace(string(responseData))
+		if len(message) > 2048 {
+			message = message[:2048]
+		}
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			return inferenceResult{}, fmt.Errorf("Hugging Face returned %s; check HF_TOKEN, provider permissions, and model access: %s", response.Status, message)
+		}
+		return inferenceResult{}, fmt.Errorf("Hugging Face provider returned %s: %s", response.Status, message)
+	}
+	contentType := strings.ToLower(strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0]))
+	var imageData []byte
+	if strings.HasPrefix(contentType, "image/") {
+		imageData = responseData
+	} else {
+		imageData, err = extractProviderImage(responseData, capability.Limits.MaxOutputBytes)
+		if err != nil {
+			return inferenceResult{}, err
+		}
+		contentType = "image/png"
+	}
+	if int64(len(imageData)) > capability.Limits.MaxOutputBytes {
+		return inferenceResult{}, fmt.Errorf("provider image exceeds the configured %d-byte limit", capability.Limits.MaxOutputBytes)
+	}
+	return inferenceResult{Image: imageData, ContentType: contentType, Provider: capability.Provider, Model: capability.Model, Duration: time.Since(started), RequestID: response.Header.Get("x-request-id"), EstimatedUSD: capability.EstimatedCost}, nil
+}
+
+func extractProviderImage(data []byte, maxBytes int64) ([]byte, error) {
+	var payload struct {
+		Images []struct {
+			URL string `json:"url"`
+		} `json:"images"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil, fmt.Errorf("Hugging Face provider returned neither image bytes nor a valid image response: %w", err)
+	}
+	if len(payload.Images) == 0 || strings.TrimSpace(payload.Images[0].URL) == "" {
+		return nil, errors.New("Hugging Face provider response did not include an image")
+	}
+	imageURL := payload.Images[0].URL
+	if strings.HasPrefix(imageURL, "data:image/") {
+		parts := strings.SplitN(imageURL, ",", 2)
+		if len(parts) != 2 || !strings.HasSuffix(strings.ToLower(parts[0]), ";base64") {
+			return nil, errors.New("Hugging Face provider returned an invalid image data URL")
+		}
+		decoded, err := base64.StdEncoding.DecodeString(parts[1])
+		if err != nil {
+			return nil, fmt.Errorf("decode generated image data URL: %w", err)
+		}
+		if int64(len(decoded)) > maxBytes {
+			return nil, fmt.Errorf("provider image exceeds the configured %d-byte limit", maxBytes)
+		}
+		return decoded, nil
+	}
+	parsed, err := url.Parse(imageURL)
+	if err != nil || parsed.Scheme != "https" || !allowedInferenceImageHost(strings.ToLower(parsed.Hostname())) {
+		return nil, errors.New("Hugging Face provider returned an untrusted image URL")
+	}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" || !allowedInferenceImageHost(strings.ToLower(req.URL.Hostname())) {
+			return errors.New("provider image redirect is not allowed")
+		}
+		if len(via) >= 3 {
+			return errors.New("too many provider image redirects")
+		}
+		return nil
+	}}
+	response, err := client.Get(imageURL)
+	if err != nil {
+		return nil, fmt.Errorf("download generated image: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, fmt.Errorf("download generated image returned %s", response.Status)
+	}
+	decoded, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read generated image: %w", err)
+	}
+	if int64(len(decoded)) > maxBytes {
+		return nil, fmt.Errorf("provider image exceeds the configured %d-byte limit", maxBytes)
+	}
+	return decoded, nil
+}
+
+func allowedInferenceImageHost(host string) bool {
+	switch host {
+	case "fal.media", "v3.fal.media", "storage.googleapis.com":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizePNG(data []byte) ([]byte, error) {
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("provider did not return a supported image: %w", err)
+	}
+	if config.Width < 1 || config.Height < 1 || config.Width > 2048 || config.Height > 2048 {
+		return nil, errors.New("provider image dimensions are outside the supported output range")
+	}
+	if format == "png" {
+		return data, nil
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("decode provider image: %w", err)
+	}
+	var output bytes.Buffer
+	if err := png.Encode(&output, decoded); err != nil {
+		return nil, fmt.Errorf("encode generated PNG: %w", err)
+	}
+	return output.Bytes(), nil
+}
+
+func safeInferenceFilename(name string) bool {
+	return name != "" && name != "." && name != ".." && filepath.Base(name) == name && !strings.ContainsAny(name, `/\\`)
+}
+
+func printInferenceHelp(w io.Writer) {
+	fmt.Fprintln(w, "Generate an image through an enabled inference capability.")
+	fmt.Fprintln(w, "Usage: evuedit --module evuinference --prompt <description> [--width 1024] [--height 1024] [--output generated-image.png]")
+	fmt.Fprintln(w, "       evuedit --module evuinference --check")
+	fmt.Fprintln(w, "The provider and model are selected by the server-side inference registry. Output is written to ~/evueditout.")
+}

@@ -8,8 +8,11 @@ Each module directory contains one OpenAI function tool definition in strict JSO
 - `evuthumb/tools.json`
 - `evumotion/tools.json`
 - `evuads/tools.json`
+- `evuinference/tools.json`
 
 The `evubgrm` schema describes local background removal with transparent PNG output. It documents single-file and folder modes, BiRefNet model selection, legacy U²-Net alternatives, and edge-refinement options so `evuai` can produce valid module arguments and CLI commands.
+
+The `evuinference` schema exposes enabled inference capabilities such as `generate_image`. It contains task arguments only: provider/model selection and credentials remain in the server-side registry and environment.
 
 Load the JSON array from the module you want to offer to the model and pass its object as a function tool. These definitions help the model produce CLI parameters; they do not execute the CLI.
 

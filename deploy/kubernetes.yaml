@@ -47,6 +47,12 @@ spec:
                 secretKeyRef:
                   name: evuedit-server-auth
                   key: token
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: evuedit-inference
+                  key: hf-token
+                  optional: true
             - name: EVUEDIT_BUNNY_STORAGE_ZONE
               valueFrom:
                 secretKeyRef:

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "capabilities": [
+    {
+      "name": "generate_image",
+      "description": "Generate a single image from a text prompt.",
+      "task": "text-to-image",
+      "provider": "fal-ai",
+      "model": "black-forest-labs/FLUX.1-schnell",
+      "providerModelID": "fal-ai/flux/schnell",
+      "enabled": true,
+      "inputs": ["prompt"],
+      "settings": ["width", "height"],
+      "limits": {
+        "promptCharacters": 4000,
+        "minDimension": 256,
+        "maxDimension": 1024,
+        "dimensionMultiple": 64,
+        "maxPixels": 1048576,
+        "maxOutputBytes": 20971520,
+        "timeoutSeconds": 120,
+        "retryUnavailable": 1
+      },
+      "licenseNotes": "Apache-2.0. Hugging Face model page currently requires account information sharing before provider use. Verify model and provider availability before deployment.",
+      "estimatedCostUSD": null
+    }
+  ]
+}

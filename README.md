@@ -130,3 +130,5 @@ Image and video modules accept `--input-dir` to apply the same filter, preset, t
 ## Processing server and Node.js client
 
 Start the authenticated Go job server by exporting a token, then running `evuedit serve --listen 127.0.0.1:8080 --data-dir ./evuedit-server-data`. It accepts multipart uploads, processes jobs in-process, streams job events over WebSockets, and returns result ZIP files. See [server deployment and API docs](docs/server.md). A publishable Node.js client package is in [`packages/node-client/`](packages/node-client/README.md); Docker and a single-replica Kubernetes manifest are also included.
+
+The image agent can access enabled inference capabilities through `evuinference`. The initial `generate_image` capability uses Hugging Face Inference Providers; set `HF_TOKEN` on the server to enable it. See the [inference module guide](docs/modules/evuinference.md) for model configuration, limits, and licensing notes.

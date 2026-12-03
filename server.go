@@ -29,18 +29,20 @@ import (
 )
 
 const (
-	defaultServerListen = "127.0.0.1:8080"
-	defaultDataDir      = "./evuedit-server-data"
-	defaultMaxUpload    = int64(1024 * 1024 * 1024)
-	jobRetention        = 24 * time.Hour
+	defaultServerListen        = "127.0.0.1:8080"
+	defaultDataDir             = "./evuedit-server-data"
+	defaultMaxUpload           = int64(1024 * 1024 * 1024)
+	defaultInferenceDailyLimit = 20
+	jobRetention               = 24 * time.Hour
 )
 
 type serverOptions struct {
-	listen   string
-	dataDir  string
-	token    string
-	maxBytes int64
-	bunny    *bunnyConfig
+	listen              string
+	dataDir             string
+	token               string
+	maxBytes            int64
+	bunny               *bunnyConfig
+	inferenceDailyLimit int
 }
 
 func runServer(args []string, stdout, stderr io.Writer) error {
@@ -50,6 +52,7 @@ func runServer(args []string, stdout, stderr io.Writer) error {
 	dataDir := fs.String("data-dir", defaultDataDir, "directory for uploaded files and generated outputs")
 	token := fs.String("token", os.Getenv("EVUEDIT_SERVER_TOKEN"), "server admin bearer token (or set EVUEDIT_SERVER_TOKEN)")
 	maxUpload := fs.Int64("max-upload-bytes", defaultMaxUpload, "maximum total request body size")
+	inferenceDailyLimit := fs.Int("inference-daily-limit", defaultInferenceDailyLimit, "maximum inference jobs per authenticated client per UTC day")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -64,6 +67,9 @@ func runServer(args []string, stdout, stderr io.Writer) error {
 	}
 	if *maxUpload < 1 {
 		return errors.New("--max-upload-bytes must be positive")
+	}
+	if *inferenceDailyLimit < 1 {
+		return errors.New("--inference-daily-limit must be positive")
 	}
 	if strings.TrimSpace(*token) == "" {
 		return errors.New("set EVUEDIT_SERVER_TOKEN or pass --token before starting the server")
@@ -97,7 +103,7 @@ func runServer(args []string, stdout, stderr io.Writer) error {
 	if err := os.Setenv("HOME", absDataDir); err != nil {
 		return fmt.Errorf("set server home directory: %w", err)
 	}
-	service := newJobService(serverOptions{listen: *listen, dataDir: absDataDir, token: *token, maxBytes: *maxUpload, bunny: bunny})
+	service := newJobService(serverOptions{listen: *listen, dataDir: absDataDir, token: *token, maxBytes: *maxUpload, bunny: bunny, inferenceDailyLimit: *inferenceDailyLimit})
 	service.start()
 
 	server := &http.Server{
@@ -314,22 +320,29 @@ func (j *serverJob) subscribe(after int64) ([]jobEvent, chan jobEvent, func()) {
 }
 
 type jobService struct {
-	options       serverOptions
-	outputDir     string
-	tools         map[string]Tool
-	modules       map[string]plannerTool
-	queue         chan *serverJob
-	rootCtx       context.Context
-	cancel        context.CancelFunc
-	mu            sync.RWMutex
-	plannerMu     sync.Mutex
-	jobs          map[string]*serverJob
-	tokenMu       sync.RWMutex
-	issuedTokens  map[string]issuedToken
-	tokenStoreErr error
+	options             serverOptions
+	outputDir           string
+	tools               map[string]Tool
+	modules             map[string]plannerTool
+	queue               chan *serverJob
+	rootCtx             context.Context
+	cancel              context.CancelFunc
+	mu                  sync.RWMutex
+	plannerMu           sync.Mutex
+	jobs                map[string]*serverJob
+	tokenMu             sync.RWMutex
+	issuedTokens        map[string]issuedToken
+	tokenStoreErr       error
+	inferenceDailyLimit int
+	inferenceUsageMu    sync.Mutex
+	inferenceUsageDate  string
+	inferenceUsage      map[string]int
 }
 
 func newJobService(options serverOptions) *jobService {
+	if options.inferenceDailyLimit < 1 {
+		options.inferenceDailyLimit = defaultInferenceDailyLimit
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	toolMap := make(map[string]Tool, len(tools))
 	for _, tool := range tools {
@@ -341,6 +354,8 @@ func newJobService(options serverOptions) *jobService {
 		tools:     toolMap, modules: make(map[string]plannerTool),
 		queue: make(chan *serverJob, 32), rootCtx: ctx, cancel: cancel,
 		jobs: make(map[string]*serverJob), issuedTokens: make(map[string]issuedToken),
+		inferenceDailyLimit: options.inferenceDailyLimit,
+		inferenceUsage:      make(map[string]int),
 	}
 	service.tokenStoreErr = service.loadIssuedTokens()
 	for _, module := range plannerModules {
@@ -468,6 +483,16 @@ func (s *jobService) capabilities(w http.ResponseWriter) {
 	}
 	capabilities := make([]moduleCapability, 0, len(plannerModules))
 	for _, module := range plannerModules {
+		if module.Name == "evuinference" {
+			enabled, err := inferenceCapabilityEnabled("generate_image")
+			if err != nil {
+				writeAPIError(w, http.StatusInternalServerError, "capabilities_error", err.Error())
+				return
+			}
+			if !enabled {
+				continue
+			}
+		}
 		definitions, err := loadPlannerTools(module.Name)
 		if err != nil {
 			writeAPIError(w, http.StatusInternalServerError, "capabilities_error", err.Error())
@@ -677,7 +702,7 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, ok := uploads["file"]; !ok {
+	if _, ok := uploads["file"]; !ok && toolRequiresProperty(s.modules[module], "file") {
 		writeAPIError(w, http.StatusBadRequest, "missing_file", "upload the primary input using the file field")
 		return
 	}
@@ -702,6 +727,18 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "storage_error", "could not save job options")
 		return
 	}
+	if module == "evuinference" {
+		if err := s.reserveInferenceUsage(requestPrincipal(r.Context())); err != nil {
+			status := http.StatusTooManyRequests
+			code := "inference_daily_limit"
+			if !errors.Is(err, errInferenceLimitReached) {
+				status = http.StatusInternalServerError
+				code = "inference_usage_error"
+			}
+			writeAPIError(w, status, code, err.Error())
+			return
+		}
+	}
 	s.mu.Lock()
 	s.jobs[id] = job
 	s.mu.Unlock()
@@ -713,8 +750,89 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		delete(s.jobs, id)
 		s.mu.Unlock()
+		if module == "evuinference" {
+			_ = s.releaseInferenceUsage(requestPrincipal(r.Context()))
+		}
 		writeAPIError(w, http.StatusServiceUnavailable, "queue_full", "job queue is full; retry later")
 	}
+}
+
+var errInferenceLimitReached = errors.New("inference daily limit reached")
+
+type inferenceUsageFile struct {
+	Date  string         `json:"date"`
+	Users map[string]int `json:"users"`
+}
+
+func (s *jobService) reserveInferenceUsage(principal string) error {
+	s.inferenceUsageMu.Lock()
+	defer s.inferenceUsageMu.Unlock()
+	if err := s.loadInferenceUsageLocked(); err != nil {
+		return err
+	}
+	if s.inferenceUsage[principal] >= s.inferenceDailyLimit {
+		return fmt.Errorf("%w: %d jobs per client per UTC day", errInferenceLimitReached, s.inferenceDailyLimit)
+	}
+	s.inferenceUsage[principal]++
+	if err := s.saveInferenceUsageLocked(); err != nil {
+		s.inferenceUsage[principal]--
+		return err
+	}
+	return nil
+}
+
+func (s *jobService) releaseInferenceUsage(principal string) error {
+	s.inferenceUsageMu.Lock()
+	defer s.inferenceUsageMu.Unlock()
+	if err := s.loadInferenceUsageLocked(); err != nil {
+		return err
+	}
+	if s.inferenceUsage[principal] > 0 {
+		s.inferenceUsage[principal]--
+	}
+	return s.saveInferenceUsageLocked()
+}
+
+func (s *jobService) loadInferenceUsageLocked() error {
+	today := time.Now().UTC().Format("2006-01-02")
+	if s.inferenceUsageDate == today {
+		return nil
+	}
+	path := filepath.Join(s.options.dataDir, "inference-usage.json")
+	data, err := os.ReadFile(path)
+	if err == nil {
+		var stored inferenceUsageFile
+		if err := json.Unmarshal(data, &stored); err != nil {
+			return fmt.Errorf("read inference usage records: %w", err)
+		}
+		if stored.Date == today && stored.Users != nil {
+			s.inferenceUsageDate = today
+			s.inferenceUsage = stored.Users
+			return nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read inference usage records: %w", err)
+	}
+	s.inferenceUsageDate = today
+	s.inferenceUsage = make(map[string]int)
+	return s.saveInferenceUsageLocked()
+}
+
+func (s *jobService) saveInferenceUsageLocked() error {
+	data, err := json.Marshal(inferenceUsageFile{Date: s.inferenceUsageDate, Users: s.inferenceUsage})
+	if err != nil {
+		return fmt.Errorf("encode inference usage records: %w", err)
+	}
+	path := filepath.Join(s.options.dataDir, "inference-usage.json")
+	temporary := path + ".tmp"
+	if err := os.WriteFile(temporary, data, 0600); err != nil {
+		return fmt.Errorf("write inference usage records: %w", err)
+	}
+	if err := os.Rename(temporary, path); err != nil {
+		os.Remove(temporary)
+		return fmt.Errorf("replace inference usage records: %w", err)
+	}
+	return nil
 }
 
 func allowedUploadField(module, field string, schemas map[string]plannerTool) bool {
@@ -730,6 +848,21 @@ func allowedUploadField(module, field string, schemas map[string]plannerTool) bo
 	}
 	_, ok := schema.Properties[field]
 	return ok
+}
+
+func toolRequiresProperty(definition plannerTool, property string) bool {
+	var schema struct {
+		Required []string `json:"required"`
+	}
+	if json.Unmarshal(definition.Parameters, &schema) != nil {
+		return true
+	}
+	for _, required := range schema.Required {
+		if required == property {
+			return true
+		}
+	}
+	return false
 }
 
 func buildJobArgs(module string, options map[string]json.RawMessage, uploads map[string]string, definition plannerTool, outputDir, jobID string) ([]string, error) {
@@ -759,7 +892,7 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 		}
 		_ = localPath
 	}
-	if _, ok := uploads["file"]; !ok {
+	if _, ok := uploads["file"]; !ok && toolRequiresProperty(definition, "file") {
 		return nil, errors.New("file upload is required")
 	}
 	properties := make([]string, 0, len(options)+len(uploads)+2)
@@ -789,6 +922,8 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 			} else if module == "evuthumb" {
 				ext = ".jpg"
 			} else if module == "evubgrm" {
+				ext = ".png"
+			} else if module == "evuinference" {
 				ext = ".png"
 			}
 			if ext == "" {

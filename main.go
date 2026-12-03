@@ -28,6 +28,7 @@ var tools = []Tool{
 	thumbTool{},
 	motionTool{},
 	adsTool{},
+	inferenceTool{},
 }
 
 func main() {

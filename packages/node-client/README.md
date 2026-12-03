@@ -122,7 +122,21 @@ const job = await client.submitJob({
 });
 ```
 
-The primary input field is `file`. Additional upload fields vary by module and are listed in the capabilities response. The server creates unique output names and does not accept arbitrary server paths. The current API accepts one primary input file per job; folder and batch submission are not supported.
+The primary input field is `file` for modules that require an uploaded asset. The `evuinference` text-to-image capability accepts no file; pass an empty `files` object or omit it. Additional upload fields vary by module and are listed in the capabilities response. The server creates unique output names and does not accept arbitrary server paths. Folder and batch submission are not supported.
+
+For example, enqueue the configured image-generation capability:
+
+```js
+const imageJob = await client.submitJob({
+  module: 'evuinference',
+  options: {
+    prompt: 'A cinematic golden retriever on a windswept beach at sunset',
+    width: 1024,
+    height: 1024,
+    output: 'beach-dog.png'
+  }
+});
+```
 
 ## Follow job progress
 

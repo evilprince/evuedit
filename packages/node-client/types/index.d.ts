@@ -35,7 +35,7 @@ export interface CreatedClientToken extends ClientToken {
 export interface SubmitJobOptions {
   module: string;
   options?: Record<string, unknown>;
-  files: Record<string, string | { path: string; filename?: string } | { data: Buffer | Uint8Array; filename: string }>;
+  files?: Record<string, string | { path: string; filename?: string } | { data: Buffer | Uint8Array; filename: string }>;
   signal?: AbortSignal;
 }
 

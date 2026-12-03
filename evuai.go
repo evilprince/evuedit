@@ -35,6 +35,7 @@ var plannerModules = []plannerModule{
 	{Name: "evuthumb", Description: "Create YouTube, Instagram, or Facebook thumbnails from an image using a built-in template; supports regular headlines or structured JSON content with branding, rich text, and overlay assets. Server deployments can publish generated images to a configured Bunny CDN."},
 	{Name: "evumotion", Description: "Create a short animated portrait video from a still image, headline, and motion template."},
 	{Name: "evuads", Description: "Generate image assets for Google Ads campaign types, with optional logo assets."},
+	{Name: "evuinference", Description: "Run enabled image-generation inference capabilities through the configured provider and model; provider, model, endpoints, and credentials are server-controlled."},
 }
 
 type plannerAgent struct {
@@ -43,7 +44,7 @@ type plannerAgent struct {
 }
 
 var plannerAgents = []plannerAgent{
-	{Name: "image", Modules: []string{"evufilters", "evubgrm", "evuthumb", "evuads"}},
+	{Name: "image", Modules: []string{"evufilters", "evubgrm", "evuthumb", "evuads", "evuinference"}},
 	{Name: "video", Modules: []string{"preset", "evumotion"}},
 }
 
@@ -288,6 +289,15 @@ func selectPlannerModules(moduleList string) ([]plannerModule, error) {
 	}
 	var selected []plannerModule
 	for _, module := range plannerModules {
+		if module.Name == "evuinference" {
+			enabled, err := inferenceCapabilityEnabled("generate_image")
+			if err != nil {
+				return nil, err
+			}
+			if !enabled {
+				continue
+			}
+		}
 		if len(wanted) == 0 || wanted[module.Name] {
 			selected = append(selected, module)
 			delete(wanted, module.Name)
@@ -466,6 +476,15 @@ func loadPlannerTools(moduleList string) ([]plannerTool, error) {
 		if len(wanted) > 0 && !wanted[module] {
 			continue
 		}
+		if module == "evuinference" {
+			enabled, err := inferenceCapabilityEnabled("generate_image")
+			if err != nil {
+				return nil, err
+			}
+			if !enabled {
+				continue
+			}
+		}
 		data, err := plannerSchemas.ReadFile(path.Join("tools", module, "tools.json"))
 		if err != nil {
 			return nil, fmt.Errorf("read %s schema: %w", module, err)
@@ -481,6 +500,9 @@ func loadPlannerTools(moduleList string) ([]plannerTool, error) {
 	}
 	for module := range wanted {
 		if !found[module] {
+			if module == "evuinference" {
+				return nil, errors.New("inference capability generate_image is disabled or unavailable")
+			}
 			return nil, fmt.Errorf("unknown module %q", module)
 		}
 	}
@@ -496,8 +518,8 @@ func printSuggestion(w io.Writer, call plannerOutput) error {
 		return fmt.Errorf("decode arguments for %s: %w", call.Name, err)
 	}
 	module := ""
-	for _, candidate := range []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads"} {
-		if strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads"}[candidate]) {
+	for _, candidate := range []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads", "evuinference"} {
+		if strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads", "evuinference": "generate_image"}[candidate]) {
 			module = candidate
 			break
 		}

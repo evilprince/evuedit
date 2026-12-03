@@ -1,0 +1,19 @@
+[
+  {
+    "type": "function",
+    "name": "generate_image",
+    "description": "Generate one image from a prompt. Evuedit selects the configured provider and model; never provide provider IDs, model IDs, endpoints, or credentials.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "prompt": { "type": "string", "description": "A clear visual description of the image to generate. Maximum 4000 characters." },
+        "width": { "type": "integer", "description": "Image width in pixels. Use a multiple of 64 from 256 through 1024." },
+        "height": { "type": "integer", "description": "Image height in pixels. Use a multiple of 64 from 256 through 1024." },
+        "output": { "type": "string", "description": "Output PNG filename, not a path." }
+      },
+      "required": ["prompt", "width", "height", "output"],
+      "additionalProperties": false
+    },
+    "strict": true
+  }
+]
