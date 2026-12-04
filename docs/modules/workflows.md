@@ -1,6 +1,6 @@
 # Multi-agent workflows
 
-Evuedit can plan and run an ordered sequence of modules across its image and video agents as one server job. The `agent` argument is optional: without it, OpenAI can choose the appropriate agents and modules from the available tool descriptions. Callers can also limit planning to one agent with `agent`, or a set of agents with `agents` as an array or comma-separated string. Every workflow step identifies its agent and module.
+Evuedit has three planner agents: image, video, and inference. Inference is a separate capability agent that can augment image or video work. The `agent` argument is optional: without it, OpenAI can choose the appropriate agents and modules from their descriptions and the enabled inference capability registry. Callers can also limit planning to one agent with `agent`, or a set of agents with `agents` as an array or comma-separated string. Planner results include the selected `agents`; each executable workflow step identifies its agent and module.
 
 ## Supported workflows
 
@@ -8,10 +8,11 @@ Workflows contain 2–5 sequential steps from this allowlist:
 
 - Image agent: `evubgrm` removes backgrounds, `evufilters` applies a filter or resizes/converts, and `evuthumb` creates a template-based thumbnail.
 - Video agent: `evumotion` creates an animated MP4 from an image, and `preset` applies a video color preset to an MP4.
+- Inference agent: `evuinference` exposes enabled capabilities such as `generate_image`; the planner receives capability descriptions and input/setting limits, while provider/model IDs and credentials remain server-side.
 
 The first step consumes the uploaded `file`. Each later step consumes the previous step's output. The server checks media compatibility: image modules and `evumotion` accept images; `preset` accepts video. For example, `evubgrm → evumotion → preset` is valid, while an image step after video output is rejected.
 
-Workflows do not yet support `evuads` because it produces multiple outputs, branching, parallel steps, folder inputs, or auxiliary uploads such as a separate logo, `foreground`, `content_file`, or LUT. Use a single-module job when those inputs are needed. A `preset` step should set `input_profile: "rec709"` for an MP4 created by `evumotion`; the preset catalog defaults to Samsung Log and requires a LUT, which workflows do not upload.
+The planner can select image plus inference tools for a combined request, and returns the selected agents with its result. `submitWorkflow()` currently runs sequential file transformations from the image and video agents; inference capabilities are selected as separate tools, not workflow steps. Workflows also do not support `evuads` because it produces multiple outputs, branching, parallel steps, folder inputs, or auxiliary uploads such as a separate logo, `foreground`, `content_file`, or LUT. Use a single-module job when those inputs are needed. A `preset` step should set `input_profile: "rec709"` for an MP4 created by `evumotion`; the preset catalog defaults to Samsung Log and requires a LUT, which workflows do not upload.
 
 ## Plan and submit with Node.js
 
@@ -49,7 +50,7 @@ if (!plan.steps) {
 }
 ```
 
-`agents` accepts `['image', 'video']` or `'image,video'`. The legacy singular `agent: 'image'` or `agent: 'video'` remains supported. Do not provide both `agent` and `agents`. If neither is set, OpenAI chooses from all available modules and each workflow step is tagged with its owning agent.
+`agents` accepts `['image', 'video', 'inference']` or `'image,video,inference'`. The singular `agent` accepts any one of those names. Do not provide both `agent` and `agents`. If neither is set, OpenAI chooses from all enabled agents. Inference capability metadata is included in the planner context, and `plan.agents` reports the selected set.
 
 Planning only prepares the workflow. `submitWorkflow()` queues execution as a separate call. Use the same client token for planning and submission so the job is owned by that client.
 

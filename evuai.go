@@ -20,7 +20,7 @@ import (
 //go:embed tools/*/tools.json
 var plannerSchemas embed.FS
 
-const moduleSelectionInstructions = `Select the evuedit module plan that best matches the user's request. Use select_evuedit_module. Choose one module for a single operation. For a necessary multi-agent workflow, set module to the first step and list later workflow modules in additional_modules in execution order. Do not add modules unless each performs a required transformation. Choose "none" if no module can perform the request. Do not create CLI arguments in this step.`
+const moduleSelectionInstructions = `Select the evuedit agent or agent combination and module plan that best matches the user's request. Use select_evuedit_module. Return every agent needed, including inference when a configured inference capability augments image or video work. Choose one module for a single operation. For a necessary multi-agent workflow, set module to the first step and list later compatible workflow modules in additional_modules in execution order. Do not add modules unless each performs a required transformation. Choose "none" if no module can perform the request. Do not create CLI arguments in this step.`
 const argumentPlanningInstructions = `You are the evuedit CLI planner. Use the provided module function schemas for a single operation. If the request requires multiple sequential image transformations, call create_evuedit_workflow once with steps in execution order. The first step consumes the user's uploaded input; each later step consumes the immediately previous step's output. Put each step's module-specific arguments as a JSON object encoded in the arguments string. Never add local paths for file, logo, content_file, or other uploaded inputs; use null for those fields. Do not invent options or execute commands.`
 
 type plannerModule struct {
@@ -35,17 +35,19 @@ var plannerModules = []plannerModule{
 	{Name: "evuthumb", Description: "Create YouTube, Instagram, or Facebook thumbnails from an image using a built-in template; supports regular headlines or structured JSON content with branding, rich text, and overlay assets. Server deployments can publish generated images to a configured Bunny CDN."},
 	{Name: "evumotion", Description: "Create a short animated portrait video from a still image, headline, and motion template."},
 	{Name: "evuads", Description: "Generate image assets for Google Ads campaign types, with optional logo assets."},
-	{Name: "evuinference", Description: "Run enabled image-generation inference capabilities through the configured provider and model; provider, model, endpoints, and credentials are server-controlled."},
+	{Name: "evuinference", Description: "Use a named image-generation capability from the inference agent. Enabled capabilities, task/input contract, limits, and license notes are server-configured; provider, model, endpoints, and credentials stay server-side."},
 }
 
 type plannerAgent struct {
-	Name    string
-	Modules []string
+	Name        string
+	Description string
+	Modules     []string
 }
 
 var plannerAgents = []plannerAgent{
-	{Name: "image", Modules: []string{"evufilters", "evubgrm", "evuthumb", "evuads", "evuinference"}},
-	{Name: "video", Modules: []string{"preset", "evumotion"}},
+	{Name: "image", Description: "Edit, compose, resize, and prepare image assets.", Modules: []string{"evufilters", "evubgrm", "evuthumb", "evuads"}},
+	{Name: "video", Description: "Create animated videos and apply video color presets.", Modules: []string{"preset", "evumotion"}},
+	{Name: "inference", Description: "Generate image assets using enabled, server-configured inference models and capabilities; can augment image or video workflows.", Modules: []string{"evuinference"}},
 }
 
 type plannerTool struct {
@@ -93,6 +95,7 @@ type plannerUsageRecorder struct {
 	huggingFace    func(inputTokens, outputTokens int64)
 	openAIRequests int
 	workflowSteps  *[]workflowStepSpec
+	selectedAgents *[]string
 }
 
 func (u *plannerUsageRecorder) recordOpenAI(inputTokens, outputTokens int64) {
@@ -121,8 +124,8 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	}
 	query := fs.String("query", "", "Natural-language editing request (or pass it as a positional argument)")
 	modules := fs.String("module", "", "Comma-separated modules to consider (default: all modules)")
-	agentName := fs.String("agent", "", "Use one agent directly (image or video), skipping module routing")
-	agentsArg := fs.String("agents", "", "Use one or more agents (comma-separated: image,video), skipping module routing")
+	agentName := fs.String("agent", "", "Use one agent directly (image, video, or inference), skipping module routing")
+	agentsArg := fs.String("agents", "", "Use one or more agents (comma-separated: image,video,inference), skipping module routing")
 	sessionName := fs.String("session", "", "Continue a named local conversation session")
 	model := fs.String("model", "", "OpenAI model (default: OPENAI_MODEL or gpt-6.1-terra)")
 	hfModel := fs.String("hf-model", "", "Hugging Face fallback model (default: HF_MODEL or openai/gpt-oss-120b:cheapest)")
@@ -196,8 +199,10 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	var moduleDescriptions strings.Builder
 	for _, module := range availableModules {
 		moduleList = append(moduleList, module.Name)
-		fmt.Fprintf(&moduleDescriptions, "- %s (agent: %s): %s\n", module.Name, agentForWorkflowModule(module.Name), module.Description)
+		fmt.Fprintf(&moduleDescriptions, "- %s (agent: %s): %s\n", module.Name, plannerAgentForModule(module.Name), module.Description)
 	}
+	moduleDescriptions.WriteString("\nAvailable agents and inference capabilities:\n")
+	moduleDescriptions.WriteString(plannerAgentDescriptions(availableModules))
 	if len(selectedAgents) > 0 {
 		selectedTools, err := loadPlannerTools(plannerModuleNames(availableModules))
 		if err != nil {
@@ -207,7 +212,7 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 			selectedTools = append(selectedTools, workflowPlannerTool(workflowPlannerModules(availableModules), selectedTools))
 		}
 		agentLabel := strings.Join(selectedAgents, ",")
-		input := formatSessionInput(session, fmt.Sprintf("The user selected these agents: %s. Choose the most suitable module function for a single task, or create an ordered workflow across them when multiple transformations are required. Every workflow step must identify its agent. Current user request:\n%s", agentLabel, *query))
+		input := formatSessionInput(session, fmt.Sprintf("The user selected these agents: %s. Agent descriptions and enabled inference capabilities:\n%s\nChoose the most suitable module function for a single task, or create an ordered workflow across compatible image/video modules when multiple transformations are required. When a configured inference capability complements a selected image or video task, return tool calls for both required capabilities. Every workflow step must identify its agent. Current user request:\n%s", agentLabel, plannerAgentDescriptions(availableModules), *query))
 		response, err := callPlannerAPIWithUsage(apiKey, plannerRequest{
 			Model: chosenModel, Instructions: argumentPlanningInstructions, Input: input,
 			Tools: selectedTools, ToolChoice: "auto", ParallelToolCalls: false,
@@ -225,12 +230,20 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 				usage.workflowSteps = &steps
 			}
 			fmt.Fprintf(stdout, "Selected agents: %s\n", agentLabel)
+			if usage != nil {
+				selected := append([]string(nil), selectedAgents...)
+				usage.selectedAgents = &selected
+			}
 			if err := printWorkflowPlan(stdout, steps); err != nil {
 				return err
 			}
 			return savePlannerSessionTurn(session, *query, "workflow", summarizeWorkflow(steps))
 		}
 		fmt.Fprintf(stdout, "Selected agents: %s\n", agentLabel)
+		if usage != nil {
+			selected := append([]string(nil), selectedAgents...)
+			usage.selectedAgents = &selected
+		}
 		if err := printPlannerResult(stdout, response); err != nil {
 			return err
 		}
@@ -239,7 +252,7 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	selectionInput := formatSessionInput(session, "Available evuedit modules:\n"+moduleDescriptions.String()+"\nCurrent user request:\n"+*query)
 	selectionResponse, err := callPlannerAPIWithUsage(apiKey, plannerRequest{
 		Model: chosenModel, Instructions: moduleSelectionInstructions, Input: selectionInput,
-		Tools: []plannerTool{moduleSelectorTool(moduleList)}, ToolChoice: "auto", ParallelToolCalls: false,
+		Tools: []plannerTool{moduleSelectorTool(moduleList, availableAgentNames(availableModules))}, ToolChoice: "auto", ParallelToolCalls: false,
 	}, usage)
 	if err != nil {
 		return fmt.Errorf("select module: %w", err)
@@ -254,19 +267,39 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	if selection.Module == "none" {
 		return processHuggingFaceWithSessionAndUsage(session, *query, chosenHFModel, strings.TrimSpace(os.Getenv("HF_TOKEN")), selection.Reason, stdout, usage)
 	}
+	if usage != nil {
+		selected := append([]string(nil), selection.Agents...)
+		usage.selectedAgents = &selected
+	}
 
 	selectedNames := append([]string{selection.Module}, selection.AdditionalModules...)
-	selectedTools, err := loadPlannerTools(strings.Join(selectedNames, ","))
+	toolModules := append([]string(nil), selectedNames...)
+	for _, agent := range selection.Agents {
+		agentModules, agentErr := modulesForPlannerAgents([]string{agent}, availableModules)
+		if agentErr != nil {
+			return agentErr
+		}
+		for _, module := range agentModules {
+			if !containsString(toolModules, module.Name) {
+				toolModules = append(toolModules, module.Name)
+			}
+		}
+	}
+	selectedTools, err := loadPlannerTools(strings.Join(toolModules, ","))
 	if err != nil {
 		return err
 	}
-	if len(selectedNames) > 1 {
-		selectedWorkflowModules := modulesNamedInOrder(selectedNames, availableModules)
+	selectedWorkflowModules := workflowPlannerModules(modulesNamedInOrder(selectedNames, availableModules))
+	if len(selectedWorkflowModules) > 1 {
 		selectedTools = append(selectedTools, workflowPlannerTool(selectedWorkflowModules, selectedTools))
+	}
+	selectedAgentLabel := strings.Join(selection.Agents, ",")
+	if selectedAgentLabel == "" {
+		selectedAgentLabel = plannerAgentForModule(selection.Module)
 	}
 	argumentResponse, err := callPlannerAPIWithUsage(apiKey, plannerRequest{
 		Model: chosenModel, Instructions: argumentPlanningInstructions,
-		Input: formatSessionInput(session, "Selected modules in allowed workflow order: "+strings.Join(selectedNames, " → ")+". Selection reason: "+selection.Reason+".\nCurrent user request:\n"+*query),
+		Input: formatSessionInput(session, "Selected agents: "+selectedAgentLabel+". Selected module: "+selection.Module+". Later workflow modules, if any, are in order: "+strings.Join(selection.AdditionalModules, " → ")+". Use only the selected agents' tools; when complementary non-sequential capabilities are needed, return a tool call for each required capability. Selection reason: "+selection.Reason+".\nCurrent user request:\n"+*query),
 		Tools: selectedTools, ToolChoice: "auto", ParallelToolCalls: false,
 	}, usage)
 	if err != nil {
@@ -276,11 +309,11 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	if planErr != nil {
 		return planErr
 	}
-	if len(selectedNames) > 1 && !found {
+	if len(selection.AdditionalModules) > 0 && !found {
 		return errors.New("OpenAI did not return the requested multi-step workflow plan")
 	}
 	if found {
-		if len(selectedNames) > 1 {
+		if len(selection.AdditionalModules) > 0 {
 			if len(steps) != len(selectedNames) {
 				return errors.New("workflow plan does not include every selected module")
 			}
@@ -293,13 +326,13 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 		if usage != nil {
 			usage.workflowSteps = &steps
 		}
-		fmt.Fprintf(stdout, "Selected workflow: %s — %s\n", strings.Join(selectedNames, " → "), selection.Reason)
+		fmt.Fprintf(stdout, "Selected agents: %s\nSelected workflow: %s — %s\n", selectedAgentLabel, strings.Join(selectedNames, " → "), selection.Reason)
 		if err := printWorkflowPlan(stdout, steps); err != nil {
 			return err
 		}
 		return savePlannerSessionTurn(session, *query, "workflow", summarizeWorkflow(steps))
 	}
-	fmt.Fprintf(stdout, "Selected module: %s — %s\n", selection.Module, selection.Reason)
+	fmt.Fprintf(stdout, "Selected agents: %s\nSelected module: %s — %s\n", selectedAgentLabel, selection.Module, selection.Reason)
 	if err := printPlannerResult(stdout, argumentResponse); err != nil {
 		return err
 	}
@@ -331,7 +364,7 @@ func modulesForPlannerAgents(agentNames []string, allowed []plannerModule) ([]pl
 			}
 		}
 		if selected == nil {
-			return nil, fmt.Errorf("unknown agent %q; available agents: image, video", agentName)
+			return nil, fmt.Errorf("unknown agent %q; available agents: image, video, inference", agentName)
 		}
 		for _, module := range selected.Modules {
 			agentSet[module] = true
@@ -347,6 +380,67 @@ func modulesForPlannerAgents(agentNames []string, allowed []plannerModule) ([]pl
 		return nil, fmt.Errorf("selected agents have no modules after applying --module")
 	}
 	return result, nil
+}
+
+func availableAgentNames(modules []plannerModule) []string {
+	available := make(map[string]bool)
+	for _, module := range modules {
+		available[plannerAgentForModule(module.Name)] = true
+	}
+	var names []string
+	for _, agent := range plannerAgents {
+		if available[agent.Name] {
+			names = append(names, agent.Name)
+		}
+	}
+	return names
+}
+
+func plannerAgentDescriptions(modules []plannerModule) string {
+	available := make(map[string]bool)
+	for _, module := range modules {
+		available[plannerAgentForModule(module.Name)] = true
+	}
+	var description strings.Builder
+	for _, agent := range plannerAgents {
+		if !available[agent.Name] {
+			continue
+		}
+		fmt.Fprintf(&description, "- %s: %s\n", agent.Name, agent.Description)
+		if agent.Name != "inference" {
+			continue
+		}
+		registry, err := loadInferenceRegistry()
+		if err != nil {
+			fmt.Fprintf(&description, "  Capability registry unavailable: %v\n", err)
+			continue
+		}
+		for _, capability := range registry.Capabilities {
+			if !capability.Enabled {
+				continue
+			}
+			fmt.Fprintf(&description, "  Capability %s (task: %s): %s Inputs: %s. Settings: %s. Limits: prompt=%d chars, dimensions=%d-%d in multiples of %d, max pixels=%d. License notes: %s\n",
+				capability.Name, capability.Task, capability.Description, strings.Join(capability.Inputs, ", "), strings.Join(capability.Settings, ", "),
+				capability.Limits.PromptCharacters, capability.Limits.MinDimension, capability.Limits.MaxDimension, capability.Limits.DimensionMultiple, capability.Limits.MaxPixels, capability.LicenseNotes)
+		}
+	}
+	return description.String()
+}
+
+func plannerAgentForModule(module string) string {
+	if module == "evuinference" {
+		return "inference"
+	}
+	return agentForWorkflowModule(module)
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func plannerModuleNames(modules []plannerModule) string {
@@ -381,6 +475,7 @@ func processHuggingFaceWithSessionAndUsage(session *plannerSession, query, model
 type moduleSelection struct {
 	Module            string   `json:"module"`
 	AdditionalModules []string `json:"additional_modules"`
+	Agents            []string `json:"agents"`
 	Reason            string   `json:"reason"`
 }
 
@@ -444,7 +539,7 @@ func selectPlannerModules(moduleList string) ([]plannerModule, error) {
 	return selected, nil
 }
 
-func moduleSelectorTool(moduleNames []string) plannerTool {
+func moduleSelectorTool(moduleNames, agentNames []string) plannerTool {
 	moduleEnums := append(append([]string(nil), moduleNames...), "none")
 	workflowEnums := make([]string, 0, len(moduleNames))
 	for _, name := range moduleNames {
@@ -460,18 +555,19 @@ func moduleSelectorTool(moduleNames []string) plannerTool {
 		"type": "object",
 		"properties": map[string]any{
 			"module": map[string]any{"type": "string", "enum": moduleEnums},
+			"agents": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": agentNames}, "description": "All agents required for the request. Include inference when one of its listed capabilities is needed alongside image or video work."},
 			"additional_modules": map[string]any{
 				"type": "array", "items": workflowItemSchema,
 				"description": "Later compatible workflow modules in execution order. Empty for a single-module task.",
 			},
 			"reason": map[string]any{"type": "string"},
 		},
-		"required":             []string{"module", "additional_modules", "reason"},
+		"required":             []string{"module", "agents", "additional_modules", "reason"},
 		"additionalProperties": false,
 	})
 	return plannerTool{
 		Type: "function", Name: "select_evuedit_module",
-		Description: "Select one module for a single task, or compatible ordered modules for a sequential image/video workflow. Choose none if no module fits.",
+		Description: "Select all agents required, including inference as an optional capability agent, then select one module or a compatible sequential image/video workflow. Choose none if no module fits.",
 		Parameters:  parameters, Strict: true,
 	}
 }
@@ -499,6 +595,22 @@ func selectedModule(response plannerResponse, available []plannerModule) (module
 		} else if len(selection.AdditionalModules) != 0 {
 			return moduleSelection{}, false, errors.New("model selected additional modules without a first module")
 		}
+		if selection.Module != "none" && len(selection.Agents) == 0 {
+			return moduleSelection{}, false, errors.New("model selected a module without identifying its agent")
+		}
+		seenAgents := make(map[string]bool, len(selection.Agents))
+		for _, name := range selection.Agents {
+			if seenAgents[name] {
+				return moduleSelection{}, false, fmt.Errorf("model selected duplicate agent %q", name)
+			}
+			if !containsString(availableAgentNames(available), name) {
+				return moduleSelection{}, false, fmt.Errorf("model selected unavailable agent %q", name)
+			}
+			seenAgents[name] = true
+		}
+		if selection.Module != "none" && !seenAgents[plannerAgentForModule(selection.Module)] {
+			return moduleSelection{}, false, fmt.Errorf("selected agents do not include owner %q of module %q", plannerAgentForModule(selection.Module), selection.Module)
+		}
 		if len(selection.AdditionalModules) >= maxWorkflowSteps {
 			return moduleSelection{}, false, fmt.Errorf("module selection exceeds the %d-step workflow limit", maxWorkflowSteps)
 		}
@@ -519,6 +631,9 @@ func selectedModule(response plannerResponse, available []plannerModule) (module
 			}
 			if !valid {
 				return moduleSelection{}, false, fmt.Errorf("model selected unavailable workflow module %q", name)
+			}
+			if len(selection.Agents) > 0 && !seenAgents[plannerAgentForModule(name)] {
+				return moduleSelection{}, false, fmt.Errorf("selected agents do not include owner %q of module %q", plannerAgentForModule(name), name)
 			}
 			seen[name] = true
 		}
@@ -834,7 +949,7 @@ func printSuggestion(w io.Writer, call plannerOutput) error {
 	if err != nil {
 		return fmt.Errorf("format tool arguments: %w", err)
 	}
-	fmt.Fprintf(w, "Suggested module: %s\nArguments:\n%s\nSuggested command:\n", module, pretty)
+	fmt.Fprintf(w, "Suggested agent: %s\nSuggested module: %s\nArguments:\n%s\nSuggested command:\n", plannerAgentForModule(module), module, pretty)
 	keys := make([]string, 0, len(args))
 	for key := range args {
 		keys = append(keys, key)

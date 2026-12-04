@@ -75,7 +75,7 @@ console.log(await client.health());
 
 ## Plan with a conversation session
 
-`plan()` uses the authenticated WebSocket endpoint and can pass a caller-chosen session name to the server-side `evuai` planner. Set `OPENAI_API_KEY` in the server environment. Reuse the same session name for follow-up requests; use a different name to start a separate conversation. Agent selection is optional: without `agent` or `agents`, OpenAI chooses the appropriate agents and modules. Set `agent` to `image` or `video` to constrain planning to one agent; use `agents` for multiple agents.
+`plan()` uses the authenticated WebSocket endpoint and can pass a caller-chosen session name to the server-side `evuai` planner. Set `OPENAI_API_KEY` in the server environment. Reuse the same session name for follow-up requests; use a different name to start a separate conversation. Agent selection is optional: without `agent` or `agents`, OpenAI chooses the appropriate agents and modules. Supported agents are `image`, `video`, and the separate `inference` agent. Inference capability descriptions are included in the planner request, so OpenAI can select `image` plus `inference` when generation and image processing are both needed. The result's `agents` field reports the selected agents.
 
 ```js
 const first = await client.plan({
@@ -94,7 +94,7 @@ console.log(followUp.output);
 
 The session history is stored by the server under its data directory with owner-only file permissions. The Node client does not create or infer a session name. Without `session`, each planning request is stateless. This endpoint returns a suggested command; it does not execute it.
 
-Pass `agents: ['image', 'video']` or `agents: 'image,video'` to select multiple agents. If planning returns a multi-agent workflow, `plan.steps` contains each step's agent, module, input reference, and arguments. Pass those steps and the original input asset to `submitWorkflow()` to queue them as one server job. See the [multi-agent workflow guide](../../docs/modules/workflows.md) for the full schema and supported modules.
+Pass `agents: ['image', 'inference']` or `agents: 'image,inference'` to constrain planning to both agents. If planning returns an image/video workflow, `plan.steps` contains each step's agent, module, input reference, and arguments. Pass those steps and the original input asset to `submitWorkflow()` to queue them as one server job. Inference tools may also be returned as complementary suggestions; those are not yet executable as workflow steps. See the [multi-agent workflow guide](../../docs/modules/workflows.md) for the full schema and supported modules.
 
 ## Submit a job
 

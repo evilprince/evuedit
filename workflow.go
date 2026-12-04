@@ -304,7 +304,9 @@ func agentForWorkflowModule(module string) string {
 	switch module {
 	case "preset", "evumotion":
 		return "video"
-	case "evubgrm", "evufilters", "evuthumb", "evuads", "evuinference":
+	case "evuinference":
+		return "inference"
+	case "evubgrm", "evufilters", "evuthumb", "evuads":
 		return "image"
 	default:
 		return ""

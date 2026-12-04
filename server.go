@@ -644,7 +644,9 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 	s.recordAgentQuery(principal)
 	usage := s.plannerUsageFor(principal)
 	var plannedWorkflow []workflowStepSpec
+	var plannedAgents []string
 	usage.workflowSteps = &plannedWorkflow
+	usage.selectedAgents = &plannedAgents
 	args := make([]string, 0, 8)
 	if request.Session != "" {
 		args = append(args, "--session", scopedPlannerSession(requestPrincipal(r.Context()), request.Session))
@@ -683,6 +685,9 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 	result := map[string]any{"type": "plan.result", "requestId": request.RequestID, "output": output.String()}
 	if len(plannedWorkflow) > 0 {
 		result["steps"] = plannedWorkflow
+	}
+	if len(plannedAgents) > 0 {
+		result["agents"] = plannedAgents
 	}
 	_ = writeAgentMessage(ctx, connection, result)
 }

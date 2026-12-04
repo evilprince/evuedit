@@ -45,7 +45,7 @@ curl http://127.0.0.1:8080/v1/stats \
   -H "Authorization: Bearer $EVUEDIT_CLIENT_TOKEN"
 ```
 
-Set `HF_TOKEN` in the server environment to enable the image agent's Hugging Face inference tool. The server enforces a default limit of 20 inference jobs per authenticated client per UTC day; configure it with `--inference-daily-limit`. Usage records are persisted beneath the data directory. See the [inference module guide](modules/evuinference.md) for model/provider configuration, task limits, and logging.
+Set `HF_TOKEN` in the server environment to enable the inference agent's Hugging Face capability. The server enforces a default limit of 20 inference jobs per authenticated client per UTC day; configure it with `--inference-daily-limit`. Usage records are persisted beneath the data directory. See the [inference module guide](modules/evuinference.md) for capability/model/provider configuration, task limits, and logging.
 
 Create a client token with either `expiresIn` (seconds, from 60 seconds to 10 years) or `expiresAt` (an RFC3339 timestamp), but not both. The token is returned only in the creation response; the server persists its SHA-256 hash under `<data-dir>/.evuedit/tokens.json` with owner-only permissions. Expired and revoked tokens are rejected on HTTP and WebSocket requests. Jobs and planner sessions are isolated by client token. This initial token store is local to a single server instance; multi-replica deployments need shared token storage before scaling beyond one replica.
 
@@ -117,7 +117,7 @@ kubectl create configmap evuedit-bunny \
 kubectl rollout restart deployment/evuedit-server
 ```
 
-The WebSocket agent endpoint accepts one JSON message per connection: `{ "type": "plan", "requestId": "...", "query": "...", "session": "optional-name", "agents": ["image", "video"] }`. The `agents` field is optional; without it OpenAI chooses the agent/module set. It replies with `plan.result` and suggested output, plus structured `steps` for multi-agent workflows, or `plan.error`. Planning requires `OPENAI_API_KEY` in the server environment. Session history is persisted under `<data-dir>/.evuedit/sessions/`; names are caller supplied and sessions are serialized by the server to prevent concurrent updates from overwriting one another.
+The WebSocket agent endpoint accepts one JSON message per connection: `{ "type": "plan", "requestId": "...", "query": "...", "session": "optional-name", "agents": ["image", "inference"] }`. The `agents` field is optional; without it OpenAI chooses from image, video, and inference. The enabled inference capability descriptions, inputs, settings, limits, and license notes are included in planner context; provider/model IDs and credentials stay server-side. It replies with `plan.result`, selected `agents`, suggested output, plus structured `steps` for supported image/video workflows, or `plan.error`. Planning requires `OPENAI_API_KEY` in the server environment. Session history is persisted under `<data-dir>/.evuedit/sessions/`; names are caller supplied and sessions are serialized by the server to prevent concurrent updates from overwriting one another.
 
 ## Docker
 

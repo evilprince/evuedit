@@ -250,7 +250,7 @@ export class EvueditClient {
   async _plan({ query, session, modules, agent, agents, model, signal, timeout }) {
     if (typeof query !== 'string' || !query.trim()) throw new TypeError('query is required');
     if (session !== undefined && (typeof session !== 'string' || !session.trim())) throw new TypeError('session must be a non-empty string when provided');
-    if (agent !== undefined && !['image', 'video'].includes(agent)) throw new TypeError('agent must be image or video when provided');
+    if (agent !== undefined && !['image', 'video', 'inference'].includes(agent)) throw new TypeError('agent must be image, video, or inference when provided');
     if (agent !== undefined && agents !== undefined) throw new TypeError('provide either agent or agents, not both');
     let agentList;
     if (typeof agents === 'string') {
@@ -261,8 +261,8 @@ export class EvueditClient {
       if (!Array.isArray(agents)) throw new TypeError('agents must be a comma-separated string or an array');
       agentList = agents;
     }
-    if (agentList && (agentList.length === 0 || agentList.some((name) => !['image', 'video'].includes(name)))) {
-      throw new TypeError('agents must contain image and/or video');
+    if (agentList && (agentList.length === 0 || agentList.some((name) => !['image', 'video', 'inference'].includes(name)))) {
+      throw new TypeError('agents must contain image, video, and/or inference');
     }
     if (signal?.aborted) throw signal.reason ?? new Error('Planning request was aborted');
     const requestId = randomUUID();
@@ -302,7 +302,12 @@ export class EvueditClient {
         if (message.type === 'plan.error') {
           finish(new EvueditAPIError(message.error ?? 'Planner request failed', { code: 'plan_error', body: message }));
         } else if (message.type === 'plan.result') {
-          finish(null, { requestId, output: message.output ?? '', ...(Array.isArray(message.steps) ? { steps: message.steps } : {}) });
+          finish(null, {
+            requestId,
+            output: message.output ?? '',
+            ...(Array.isArray(message.agents) ? { agents: message.agents } : {}),
+            ...(Array.isArray(message.steps) ? { steps: message.steps } : {})
+          });
         }
       });
       socket.on('unexpected-response', (_request, response) => {

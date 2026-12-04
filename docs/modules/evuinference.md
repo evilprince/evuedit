@@ -1,6 +1,6 @@
 # Inference module
 
-`evuinference` routes named, enabled capabilities through server-configured providers and models. The image agent can select `generate_image`; the model receives only the prompt, dimensions, and output filename. Provider names, model IDs, provider routes, endpoints, and credentials are never part of the agent tool schema.
+`evuinference` is the separate inference agent. It advertises named, enabled capabilities from the server registry, including each capability's task, inputs, settings, limits, and license notes. OpenAI may select inference alongside the image or video agent when a request needs both kinds of work. The selected tools receive only capability arguments; provider names, model IDs, provider routes, endpoints, and credentials stay server-side.
 
 ## First capability: generate_image
 
@@ -20,7 +20,7 @@ Output is written to `~/evueditout`. On the server, submit a job with `module: "
 
 ## Server configuration
 
-Set `HF_TOKEN` in the server's secret environment. The capability is hidden from `/v1/capabilities` and excluded from the image agent's tool list when the token is missing or the capability is disabled. Never place the token in the registry, request, or tool schema.
+Set `HF_TOKEN` in the server's secret environment. The capability is hidden from `/v1/capabilities` and excluded from the inference agent's tool list when the token is missing or the capability is disabled. Never place the token in the registry, request, or tool schema.
 
 The embedded registry is the default. To change provider/model settings without rebuilding, write a validated registry JSON file into the deployment and set `EVUEDIT_INFERENCE_REGISTRY` to its server-side path. Keep `provider`, `model`, and provider-specific route IDs in that trusted configuration. The Hugging Face adapter currently supports the `fal-ai` provider; new providers need a server-side adapter. No arbitrary endpoint override is accepted.
 
