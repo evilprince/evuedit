@@ -96,6 +96,37 @@ The session history is stored by the server under its data directory with owner-
 
 Pass `agents: ['image', 'inference']` or `agents: 'image,inference'` to constrain planning to both agents. If planning returns an image/video workflow, `plan.steps` contains each step's agent, module, input reference, and arguments. Pass those steps and the original input asset to `submitWorkflow()` to queue them as one server job. Inference tools may also be returned as complementary suggestions; those are not yet executable as workflow steps. See the [multi-agent workflow guide](../../docs/modules/workflows.md) for the full schema and supported modules.
 
+## Suggest caller-defined tools
+
+Use `suggestTools()` when another server owns the tools and execution. It sends only the query, your agent description, and the function schemas you pass to the authenticated `/v1/agent` WebSocket. OpenAI selects zero or more tools and returns their names and arguments as data. Evuedit does not execute those calls, add built-in module tools, use session history, or fall back to Hugging Face. Your server remains responsible for validation and execution.
+
+```js
+const suggestion = await client.suggestTools({
+  query: 'Create a square promotional image for our new coffee blend',
+  agentDescription: 'Prepares and publishes branded social media content.',
+  tools: [{
+    type: 'function',
+    name: 'prepare_instagram_post',
+    description: 'Prepare an image post for Instagram.',
+    parameters: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'Image generation prompt' },
+        aspect_ratio: { type: 'string', enum: ['1:1', '4:5'], description: 'Image aspect ratio' }
+      },
+      required: ['prompt', 'aspect_ratio'],
+      additionalProperties: false
+    },
+    strict: true
+  }]
+});
+
+console.log(suggestion.suggestions);
+// [{ name: 'prepare_instagram_post', arguments: { prompt: '...', aspect_ratio: '1:1' } }]
+```
+
+The server requires `OPENAI_API_KEY`; it uses `OPENAI_MODEL` or the server default. Keep credentials on the server. Suggestion requests are stateless and accept only `type`, `requestId`, `query`, `agentDescription`, and `tools`.
+
 ## Submit a job
 
 Pass the module name, an `options` object, and uploaded files. For example, submit an image to `evuthumb`:

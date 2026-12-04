@@ -104,6 +104,33 @@ export interface PlanResult {
   steps?: WorkflowStep[];
 }
 
+export interface SuggestionTool {
+  type: 'function';
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  strict: true;
+}
+
+export interface ToolSuggestion {
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface SuggestToolsOptions {
+  query: string;
+  agentDescription: string;
+  tools: SuggestionTool[];
+  timeout?: number;
+  signal?: AbortSignal;
+}
+
+export interface SuggestToolsResult {
+  requestId: string;
+  suggestions: ToolSuggestion[];
+  output: string;
+}
+
 export interface JobSnapshot {
   id: string;
   module: string;
@@ -185,6 +212,8 @@ export class EvueditClient {
   listTokens(callback?: NodeCallback<{ tokens: ClientToken[] }>): Promise<{ tokens: ClientToken[] }> | void;
   revokeToken(tokenId: string, callback?: NodeCallback<ClientToken>): Promise<ClientToken> | void;
   plan(options: PlanOptions, callback?: NodeCallback<PlanResult>): Promise<PlanResult> | void;
+  /** Suggests caller-defined function calls through OpenAI only; never executes them. */
+  suggestTools(options: SuggestToolsOptions, callback?: NodeCallback<SuggestToolsResult>): Promise<SuggestToolsResult> | void;
   submitJob(options: SubmitJobOptions, callback?: NodeCallback<EvueditJob>): Promise<EvueditJob> | void;
   submitWorkflow(options: SubmitWorkflowOptions, callback?: NodeCallback<EvueditJob>): Promise<EvueditJob> | void;
 }

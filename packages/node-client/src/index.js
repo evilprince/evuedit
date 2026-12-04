@@ -331,6 +331,55 @@ export class EvueditClient {
     });
   }
 
+  suggestTools({ query, agentDescription, tools, signal, timeout = 180000 } = {}, callback) {
+    const promise = this._suggestTools({ query, agentDescription, tools, signal, timeout });
+    return withCallback(promise, callback);
+  }
+
+  async _suggestTools({ query, agentDescription, tools, signal, timeout }) {
+    if (typeof query !== 'string' || !query.trim()) throw new TypeError('query is required');
+    if (typeof agentDescription !== 'string' || !agentDescription.trim()) throw new TypeError('agentDescription is required');
+    if (!Array.isArray(tools) || tools.length < 1 || tools.length > 32) throw new TypeError('tools must be an array with 1 to 32 function definitions');
+    if (signal?.aborted) throw signal.reason ?? new Error('Suggestion request was aborted');
+    const requestId = randomUUID();
+    const url = toAgentWebSocketURL(this.baseURL);
+    return new Promise((resolve, reject) => {
+      const socket = new WebSocket(url, { headers: { Authorization: `Bearer ${this.token}` } });
+      let settled = false;
+      const timer = timeout > 0 ? setTimeout(() => finish(new Error('Tool suggestion request timed out')), timeout) : null;
+      const onAbort = () => finish(signal.reason ?? new Error('Suggestion request was aborted'));
+      const cleanup = () => { if (timer) clearTimeout(timer); signal?.removeEventListener('abort', onAbort); };
+      const finish = (error, value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) { if (socket.readyState < WebSocket.CLOSING) socket.close(); reject(error); }
+        else { socket.close(); resolve(value); }
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      socket.on('open', () => socket.send(JSON.stringify({ type: 'suggest', requestId, query, agentDescription, tools })));
+      socket.on('message', (raw) => {
+        let message;
+        try { message = JSON.parse(raw.toString()); } catch { finish(new Error('Server returned an invalid suggestion response')); return; }
+        if (message.requestId && message.requestId !== requestId) return;
+        if (message.type === 'suggest.error') finish(new EvueditAPIError(message.error ?? 'Tool suggestion failed', { code: 'suggest_error', body: message }));
+        else if (message.type === 'suggest.result') finish(null, { requestId, suggestions: Array.isArray(message.suggestions) ? message.suggestions : [], output: message.output ?? '' });
+      });
+      socket.on('unexpected-response', (_request, response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let body;
+          try { body = text ? JSON.parse(text) : {}; } catch { body = { message: text }; }
+          finish(new EvueditAPIError(body?.error?.message ?? `WebSocket handshake failed with HTTP ${response.statusCode}`, { status: response.statusCode, code: body?.error?.code, body }));
+        });
+      });
+      socket.on('error', (error) => finish(error));
+      socket.on('close', (code, reason) => { if (!settled) finish(new Error(`Suggestion connection closed before a result (${code}: ${reason.toString()})`)); });
+    });
+  }
+
   submitJob({ module, options = {}, files = {}, signal } = {}, callback) {
     const promise = this._submitJob({ module, options, files, signal }).then((snapshot) => new EvueditJob(this, snapshot));
     return withCallback(promise, callback);

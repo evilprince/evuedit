@@ -115,6 +115,8 @@ Build the planner as a separate executable with `go build -o evuai .`. Set `OPEN
 
 To check module routing against OpenAI, run `./scripts/test-evuai-modules.sh ./evuai` after setting `OPENAI_API_KEY`. The script makes 12 API requests across six representative prompts and does not execute suggested commands.
 
+To exercise server-side agent selection through the Node client, set `EVUEDIT_SERVER_URL` and `EVUEDIT_CLIENT_TOKEN`, then run [`examples/node-client-agent-cases.mjs`](examples/node-client-agent-cases.mjs). It covers automatic, image, video, inference, image-plus-inference, and image/video workflow prompts; see the [case notes](docs/node-client-agent-examples.md).
+
 ## Tests
 
 Run the test suite with `go test ./...`. The test case list and a description of each case are in [TESTING.md](TESTING.md).

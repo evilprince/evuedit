@@ -619,6 +619,14 @@ type agentPlanRequest struct {
 	Model     string   `json:"model,omitempty"`
 }
 
+type agentSuggestRequest struct {
+	Type             string        `json:"type"`
+	RequestID        string        `json:"requestId"`
+	Query            string        `json:"query"`
+	AgentDescription string        `json:"agentDescription"`
+	Tools            []plannerTool `json:"tools"`
+}
+
 func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 	connection, err := websocket.Accept(w, r, nil)
 	if err != nil {
@@ -629,6 +637,29 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	_, data, err := connection.Read(ctx)
 	if err != nil {
+		return
+	}
+	var envelope struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.error", "error": "message must be a JSON plan request"})
+		return
+	}
+	if envelope.Type == "suggest" {
+		var request agentSuggestRequest
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&request); err != nil {
+			_ = writeAgentMessage(ctx, connection, map[string]string{"type": "suggest.error", "error": "suggest request accepts only type, requestId, query, agentDescription, and tools"})
+			return
+		}
+		var trailing json.RawMessage
+		if err := decoder.Decode(&trailing); err != io.EOF {
+			_ = writeAgentMessage(ctx, connection, map[string]string{"type": "suggest.error", "requestId": request.RequestID, "error": "suggest request must contain one JSON object"})
+			return
+		}
+		s.planExternalTools(w, r, connection, request)
 		return
 	}
 	var request agentPlanRequest
@@ -690,6 +721,49 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 		result["agents"] = plannedAgents
 	}
 	_ = writeAgentMessage(ctx, connection, result)
+}
+
+func (s *jobService) planExternalTools(w http.ResponseWriter, r *http.Request, connection *websocket.Conn, request agentSuggestRequest) {
+	ctx := r.Context()
+	fail := func(err string) {
+		_ = writeAgentMessage(ctx, connection, map[string]string{"type": "suggest.error", "requestId": request.RequestID, "error": err})
+	}
+	if strings.TrimSpace(request.RequestID) == "" || strings.TrimSpace(request.Query) == "" || strings.TrimSpace(request.AgentDescription) == "" {
+		fail("type=suggest, requestId, query, agentDescription, and tools are required")
+		return
+	}
+	if len(request.Query) > 16000 || len(request.AgentDescription) > 8000 {
+		fail("query or agentDescription exceeds the allowed size")
+		return
+	}
+	if err := validateExternalSuggestionTools(request.Tools); err != nil {
+		fail(err.Error())
+		return
+	}
+	if len(request.Tools) > 0 {
+		total := 0
+		for _, tool := range request.Tools {
+			total += len(tool.Description) + len(tool.Parameters)
+		}
+		if total > 512*1024 {
+			fail("function tool schemas exceed the allowed size")
+			return
+		}
+	}
+	apiKey := strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
+	if apiKey == "" {
+		fail("OPENAI_API_KEY is required")
+		return
+	}
+	principal := requestPrincipal(r.Context())
+	s.recordAgentQuery(principal)
+	usage := s.plannerUsageFor(principal)
+	suggestions, output, err := suggestExternalTools(apiKey, request.Query, request.AgentDescription, request.Tools, "", usage)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	_ = writeAgentMessage(ctx, connection, map[string]any{"type": "suggest.result", "requestId": request.RequestID, "suggestions": suggestions, "output": output})
 }
 
 func writeAgentMessage(ctx context.Context, connection *websocket.Conn, value any) error {

@@ -86,6 +86,120 @@ type plannerRequest struct {
 	ParallelToolCalls bool          `json:"parallel_tool_calls"`
 }
 
+type externalToolSuggestion struct {
+	Name      string         `json:"name"`
+	Arguments map[string]any `json:"arguments"`
+}
+
+func loadExternalSuggestionTools(file string) ([]plannerTool, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("read tools file: %w", err)
+	}
+	var tools []plannerTool
+	if err := json.Unmarshal(data, &tools); err != nil {
+		return nil, fmt.Errorf("parse tools file: %w", err)
+	}
+	if err := validateExternalSuggestionTools(tools); err != nil {
+		return nil, err
+	}
+	return tools, nil
+}
+
+func validateExternalSuggestionTools(tools []plannerTool) error {
+	if len(tools) == 0 || len(tools) > 32 {
+		return errors.New("provide between 1 and 32 function tools")
+	}
+	seen := map[string]bool{}
+	for _, tool := range tools {
+		if tool.Type != "function" || !validFunctionName(tool.Name) || len(tool.Description) == 0 || len(tool.Description) > 1024 || !tool.Strict {
+			return fmt.Errorf("tool %q must be a strict function with a valid name and description", tool.Name)
+		}
+		if seen[tool.Name] {
+			return fmt.Errorf("duplicate function name %q", tool.Name)
+		}
+		seen[tool.Name] = true
+		var schema map[string]json.RawMessage
+		if len(tool.Parameters) == 0 || json.Unmarshal(tool.Parameters, &schema) != nil {
+			return fmt.Errorf("tool %q parameters must be a JSON object schema", tool.Name)
+		}
+		var rootType string
+		if json.Unmarshal(schema["type"], &rootType) != nil || rootType != "object" || len(schema["properties"]) == 0 {
+			return fmt.Errorf("tool %q parameters must define an object with properties", tool.Name)
+		}
+	}
+	return nil
+}
+
+func validFunctionName(name string) bool {
+	if len(name) == 0 || len(name) > 64 {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func suggestExternalTools(apiKey, query, agentDescription string, tools []plannerTool, model string, usage *plannerUsageRecorder) ([]externalToolSuggestion, string, error) {
+	if strings.TrimSpace(query) == "" || strings.TrimSpace(agentDescription) == "" {
+		return nil, "", errors.New("query and agent description are required")
+	}
+	if len(query) > 16000 || len(agentDescription) > 8000 {
+		return nil, "", errors.New("query or agent description exceeds the allowed size")
+	}
+	if err := validateExternalSuggestionTools(tools); err != nil {
+		return nil, "", err
+	}
+	totalSchemaSize := 0
+	for _, tool := range tools {
+		totalSchemaSize += len(tool.Description) + len(tool.Parameters)
+	}
+	if totalSchemaSize > 512*1024 {
+		return nil, "", errors.New("function tool schemas exceed the allowed size")
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		model = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
+	}
+	if model == "" {
+		model = "gpt-6.1-terra"
+	}
+	input, err := json.Marshal(map[string]string{"agent_description": agentDescription, "query": query})
+	if err != nil {
+		return nil, "", err
+	}
+	response, err := callPlannerAPIWithUsage(apiKey, plannerRequest{
+		Model:        model,
+		Instructions: "Suggest which supplied function to call and its arguments. Use only the provided tools and the supplied agent description and query. Do not execute tools, invent undeclared arguments, or use outside context.",
+		Input:        string(input), Tools: tools, ToolChoice: "auto", ParallelToolCalls: false,
+	}, usage)
+	if err != nil {
+		return nil, "", fmt.Errorf("suggest external tool call: %w", err)
+	}
+	allowed := make(map[string]bool, len(tools))
+	for _, tool := range tools {
+		allowed[tool.Name] = true
+	}
+	var suggestions []externalToolSuggestion
+	for _, item := range response.Output {
+		if item.Type != "function_call" {
+			continue
+		}
+		if !allowed[item.Name] {
+			return nil, "", fmt.Errorf("OpenAI returned undeclared function %q", item.Name)
+		}
+		var args map[string]any
+		if err := json.Unmarshal([]byte(item.Arguments), &args); err != nil || args == nil {
+			return nil, "", fmt.Errorf("OpenAI returned invalid arguments for %q", item.Name)
+		}
+		suggestions = append(suggestions, externalToolSuggestion{Name: item.Name, Arguments: args})
+	}
+	return suggestions, responseText(response), nil
+}
+
 func runEvuai(args []string, stdout, stderr io.Writer) error {
 	return runEvuaiWithUsage(args, stdout, stderr, nil)
 }
@@ -123,6 +237,8 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 		fmt.Fprintln(stderr, "Hugging Face is used only when no evuedit module matches; set HF_TOKEN to enable this low-priority fallback.")
 	}
 	query := fs.String("query", "", "Natural-language editing request (or pass it as a positional argument)")
+	suggestToolsPath := fs.String("suggest-tools", "", "Suggest a function call using only the caller-supplied tools in this JSON file")
+	agentDescription := fs.String("agent-description", "", "Description of the external agent for --suggest-tools")
 	modules := fs.String("module", "", "Comma-separated modules to consider (default: all modules)")
 	agentName := fs.String("agent", "", "Use one agent directly (image, video, or inference), skipping module routing")
 	agentsArg := fs.String("agents", "", "Use one or more agents (comma-separated: image,video,inference), skipping module routing")
@@ -142,6 +258,27 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	}
 	if strings.TrimSpace(*query) == "" {
 		return errors.New("a natural-language query is required")
+	}
+	if strings.TrimSpace(*suggestToolsPath) != "" {
+		if strings.TrimSpace(*agentDescription) == "" {
+			return errors.New("--agent-description is required with --suggest-tools")
+		}
+		if strings.TrimSpace(*sessionName) != "" || strings.TrimSpace(*modules) != "" || strings.TrimSpace(*agentName) != "" || strings.TrimSpace(*agentsArg) != "" {
+			return errors.New("--suggest-tools cannot be combined with --session, --module, --agent, or --agents")
+		}
+		apiKey := strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
+		if apiKey == "" {
+			return errors.New("OPENAI_API_KEY is required")
+		}
+		tools, err := loadExternalSuggestionTools(*suggestToolsPath)
+		if err != nil {
+			return err
+		}
+		suggestions, output, err := suggestExternalTools(apiKey, *query, *agentDescription, tools, *model, usage)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(map[string]any{"suggestions": suggestions, "output": output})
 	}
 	var session *plannerSession
 	if strings.TrimSpace(*sessionName) != "" {
