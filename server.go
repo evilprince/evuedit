@@ -337,6 +337,37 @@ type jobService struct {
 	inferenceUsageMu    sync.Mutex
 	inferenceUsageDate  string
 	inferenceUsage      map[string]int
+	statsMu             sync.RWMutex
+	statsStartedAt      time.Time
+	statsByPrincipal    map[string]*tokenUsageStats
+}
+
+type providerTokenStats struct {
+	Queries      int64 `json:"queries"`
+	Requests     int64 `json:"requests"`
+	InputTokens  int64 `json:"inputTokens"`
+	OutputTokens int64 `json:"outputTokens"`
+}
+
+type huggingFaceTokenStats struct {
+	FallbackQueries        int64 `json:"fallbackQueries"`
+	FallbackRequests       int64 `json:"fallbackRequests"`
+	InputTokens            int64 `json:"inputTokens"`
+	OutputTokens           int64 `json:"outputTokens"`
+	ImageInferenceRequests int64 `json:"imageInferenceRequests"`
+}
+
+type tokenUsageStats struct {
+	Queries     int64                 `json:"queries"`
+	OpenAI      providerTokenStats    `json:"openai"`
+	HuggingFace huggingFaceTokenStats `json:"huggingFace"`
+}
+
+type tokenStatsResponse struct {
+	Scope       string          `json:"scope"`
+	PrincipalID string          `json:"principalId"`
+	StartedAt   time.Time       `json:"startedAt"`
+	Stats       tokenUsageStats `json:"stats"`
 }
 
 func newJobService(options serverOptions) *jobService {
@@ -356,6 +387,8 @@ func newJobService(options serverOptions) *jobService {
 		jobs: make(map[string]*serverJob), issuedTokens: make(map[string]issuedToken),
 		inferenceDailyLimit: options.inferenceDailyLimit,
 		inferenceUsage:      make(map[string]int),
+		statsStartedAt:      time.Now().UTC(),
+		statsByPrincipal:    make(map[string]*tokenUsageStats),
 	}
 	service.tokenStoreErr = service.loadIssuedTokens()
 	for _, module := range plannerModules {
@@ -418,6 +451,16 @@ func (s *jobService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.capabilities(w)
+	case "/v1/stats":
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+			return
+		}
+		if principal != "admin" {
+			writeAPIError(w, http.StatusForbidden, "admin_required", "server admin token required")
+			return
+		}
+		s.tokenStats(w, r)
 	case "/v1/jobs":
 		if r.Method != http.MethodPost {
 			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
@@ -433,6 +476,64 @@ func (s *jobService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.routeJob(w, r)
 	}
+}
+
+func (s *jobService) tokenStats(w http.ResponseWriter, r *http.Request) {
+	s.writeTokenStats(w, requestPrincipal(r.Context()))
+}
+
+func (s *jobService) writeTokenStats(w http.ResponseWriter, principal string) {
+	s.statsMu.RLock()
+	stats := tokenUsageStats{}
+	if existing := s.statsByPrincipal[principal]; existing != nil {
+		stats = *existing
+	}
+	startedAt := s.statsStartedAt
+	s.statsMu.RUnlock()
+	writeJSON(w, http.StatusOK, tokenStatsResponse{
+		Scope: "since_server_start", PrincipalID: principal, StartedAt: startedAt, Stats: stats,
+	})
+}
+
+func (s *jobService) recordAgentQuery(principal string) {
+	s.statsMu.Lock()
+	defer s.statsMu.Unlock()
+	stats := s.statsForPrincipalLocked(principal)
+	stats.Queries++
+}
+
+func (s *jobService) plannerUsageFor(principal string) *plannerUsageRecorder {
+	return &plannerUsageRecorder{
+		openAI: func(inputTokens, outputTokens int64, firstRequest bool) {
+			s.statsMu.Lock()
+			defer s.statsMu.Unlock()
+			stats := s.statsForPrincipalLocked(principal)
+			stats.OpenAI.Requests++
+			if firstRequest {
+				stats.OpenAI.Queries++
+			}
+			stats.OpenAI.InputTokens += inputTokens
+			stats.OpenAI.OutputTokens += outputTokens
+		},
+		huggingFace: func(inputTokens, outputTokens int64) {
+			s.statsMu.Lock()
+			defer s.statsMu.Unlock()
+			stats := s.statsForPrincipalLocked(principal)
+			stats.HuggingFace.FallbackQueries++
+			stats.HuggingFace.FallbackRequests++
+			stats.HuggingFace.InputTokens += inputTokens
+			stats.HuggingFace.OutputTokens += outputTokens
+		},
+	}
+}
+
+func (s *jobService) statsForPrincipalLocked(principal string) *tokenUsageStats {
+	stats := s.statsByPrincipal[principal]
+	if stats == nil {
+		stats = &tokenUsageStats{}
+		s.statsByPrincipal[principal] = stats
+	}
+	return stats
 }
 
 func bearerToken(r *http.Request) string {
@@ -534,6 +635,9 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 		_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.error", "requestId": request.RequestID, "error": "type=plan, requestId, and query are required"})
 		return
 	}
+	principal := requestPrincipal(r.Context())
+	s.recordAgentQuery(principal)
+	usage := s.plannerUsageFor(principal)
 	args := make([]string, 0, 8)
 	if request.Session != "" {
 		args = append(args, "--session", scopedPlannerSession(requestPrincipal(r.Context()), request.Session))
@@ -552,7 +656,7 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 	// Session files are shared by requests using the same name. Serialize planner
 	// turns so concurrent requests cannot overwrite each other's history.
 	s.plannerMu.Lock()
-	planErr := runEvuai(args, &output, &diagnostics)
+	planErr := runEvuaiWithUsage(args, &output, &diagnostics, usage)
 	s.plannerMu.Unlock()
 	if planErr != nil {
 		message := planErr.Error()
@@ -1186,7 +1290,15 @@ func (s *jobService) runJob(job *serverJob) {
 	before := outputFileSet(s.outputDir)
 	stdout := jobEventWriter{job: job, eventType: "log"}
 	stderr := jobEventWriter{job: job, eventType: "log"}
-	err = contextTool.RunContext(job.ctx, args, stdout, stderr)
+	jobContext := job.ctx
+	if job.module == "evuinference" {
+		jobContext = context.WithValue(jobContext, inferenceUsageHookKey{}, func() {
+			s.statsMu.Lock()
+			defer s.statsMu.Unlock()
+			s.statsForPrincipalLocked(job.ownerTokenID).HuggingFace.ImageInferenceRequests++
+		})
+	}
+	err = contextTool.RunContext(jobContext, args, stdout, stderr)
 	created := newOutputFiles(s.outputDir, before)
 	if job.ctx.Err() != nil {
 		removeOutputFiles(s.outputDir, created)

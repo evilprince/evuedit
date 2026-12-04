@@ -173,6 +173,22 @@ func (s *jobService) adminTokens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) == 5 && parts[0] == "v1" && parts[1] == "admin" && parts[2] == "tokens" && parts[3] != "" && parts[4] == "stats" {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET")
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+			return
+		}
+		s.tokenMu.RLock()
+		_, exists := s.issuedTokens[parts[3]]
+		s.tokenMu.RUnlock()
+		if !exists {
+			writeAPIError(w, http.StatusNotFound, "token_not_found", "token does not exist")
+			return
+		}
+		s.writeTokenStats(w, parts[3])
+		return
+	}
 	if len(parts) != 4 || parts[0] != "v1" || parts[1] != "admin" || parts[2] != "tokens" || parts[3] == "" {
 		writeAPIError(w, http.StatusNotFound, "not_found", "route not found")
 		return

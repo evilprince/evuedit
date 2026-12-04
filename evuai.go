@@ -59,6 +59,10 @@ type plannerTool struct {
 type plannerResponse struct {
 	Output     []plannerOutput `json:"output"`
 	OutputText string          `json:"output_text"`
+	Usage      struct {
+		InputTokens  int64 `json:"input_tokens"`
+		OutputTokens int64 `json:"output_tokens"`
+	} `json:"usage"`
 }
 
 type plannerOutput struct {
@@ -81,6 +85,30 @@ type plannerRequest struct {
 }
 
 func runEvuai(args []string, stdout, stderr io.Writer) error {
+	return runEvuaiWithUsage(args, stdout, stderr, nil)
+}
+
+type plannerUsageRecorder struct {
+	openAI         func(inputTokens, outputTokens int64, firstRequest bool)
+	huggingFace    func(inputTokens, outputTokens int64)
+	openAIRequests int
+}
+
+func (u *plannerUsageRecorder) recordOpenAI(inputTokens, outputTokens int64) {
+	if u == nil || u.openAI == nil {
+		return
+	}
+	u.openAIRequests++
+	u.openAI(inputTokens, outputTokens, u.openAIRequests == 1)
+}
+
+func (u *plannerUsageRecorder) recordHuggingFace(inputTokens, outputTokens int64) {
+	if u != nil && u.huggingFace != nil {
+		u.huggingFace(inputTokens, outputTokens)
+	}
+}
+
+func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUsageRecorder) error {
 	fs := flag.NewFlagSet("evuai", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -160,15 +188,15 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 		}
 		agent := strings.ToLower(strings.TrimSpace(*agentName))
 		input := formatSessionInput(session, fmt.Sprintf("The user selected the %s agent. Choose the most suitable module function from the provided tools and return its CLI arguments. Current user request:\n%s", agent, *query))
-		response, err := callPlannerAPI(apiKey, plannerRequest{
+		response, err := callPlannerAPIWithUsage(apiKey, plannerRequest{
 			Model: chosenModel, Instructions: argumentPlanningInstructions, Input: input,
 			Tools: selectedTools, ToolChoice: "auto", ParallelToolCalls: false,
-		})
+		}, usage)
 		if err != nil {
 			return fmt.Errorf("plan %s agent arguments: %w", agent, err)
 		}
 		if !hasPlannerFunctionCall(response) {
-			return processHuggingFaceWithSession(session, *query, chosenHFModel, strings.TrimSpace(os.Getenv("HF_TOKEN")), responseText(response), stdout)
+			return processHuggingFaceWithSessionAndUsage(session, *query, chosenHFModel, strings.TrimSpace(os.Getenv("HF_TOKEN")), responseText(response), stdout, usage)
 		}
 		fmt.Fprintf(stdout, "Selected agent: %s\n", agent)
 		if err := printPlannerResult(stdout, response); err != nil {
@@ -177,10 +205,10 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 		return savePlannerSessionTurn(session, *query, "agent:"+agent, summarizePlannerResponse(response))
 	}
 	selectionInput := formatSessionInput(session, "Available evuedit modules:\n"+moduleDescriptions.String()+"\nCurrent user request:\n"+*query)
-	selectionResponse, err := callPlannerAPI(apiKey, plannerRequest{
+	selectionResponse, err := callPlannerAPIWithUsage(apiKey, plannerRequest{
 		Model: chosenModel, Instructions: moduleSelectionInstructions, Input: selectionInput,
 		Tools: []plannerTool{moduleSelectorTool(moduleList)}, ToolChoice: "auto", ParallelToolCalls: false,
-	})
+	}, usage)
 	if err != nil {
 		return fmt.Errorf("select module: %w", err)
 	}
@@ -189,21 +217,21 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if !ok {
-		return processHuggingFaceWithSession(session, *query, chosenHFModel, strings.TrimSpace(os.Getenv("HF_TOKEN")), responseText(selectionResponse), stdout)
+		return processHuggingFaceWithSessionAndUsage(session, *query, chosenHFModel, strings.TrimSpace(os.Getenv("HF_TOKEN")), responseText(selectionResponse), stdout, usage)
 	}
 	if selection.Module == "none" {
-		return processHuggingFaceWithSession(session, *query, chosenHFModel, strings.TrimSpace(os.Getenv("HF_TOKEN")), selection.Reason, stdout)
+		return processHuggingFaceWithSessionAndUsage(session, *query, chosenHFModel, strings.TrimSpace(os.Getenv("HF_TOKEN")), selection.Reason, stdout, usage)
 	}
 
 	selectedTools, err := loadPlannerTools(selection.Module)
 	if err != nil {
 		return err
 	}
-	argumentResponse, err := callPlannerAPI(apiKey, plannerRequest{
+	argumentResponse, err := callPlannerAPIWithUsage(apiKey, plannerRequest{
 		Model: chosenModel, Instructions: argumentPlanningInstructions,
 		Input: formatSessionInput(session, "Selected module: "+selection.Module+". Selection reason: "+selection.Reason+".\nCurrent user request:\n"+*query),
 		Tools: selectedTools, ToolChoice: "auto", ParallelToolCalls: false,
-	})
+	}, usage)
 	if err != nil {
 		return fmt.Errorf("plan %s arguments: %w", selection.Module, err)
 	}
@@ -264,8 +292,12 @@ func hasPlannerFunctionCall(response plannerResponse) bool {
 }
 
 func processHuggingFaceWithSession(session *plannerSession, query, model, token, routerNote string, stdout io.Writer) error {
+	return processHuggingFaceWithSessionAndUsage(session, query, model, token, routerNote, stdout, nil)
+}
+
+func processHuggingFaceWithSessionAndUsage(session *plannerSession, query, model, token, routerNote string, stdout io.Writer, usage *plannerUsageRecorder) error {
 	var captured bytes.Buffer
-	if err := processByHuggingFace(query, model, token, routerNote, io.MultiWriter(stdout, &captured)); err != nil {
+	if err := processByHuggingFaceWithUsage(query, model, token, routerNote, io.MultiWriter(stdout, &captured), usage); err != nil {
 		return err
 	}
 	return savePlannerSessionTurn(session, query, "none", captured.String())
@@ -420,6 +452,10 @@ func responseText(result plannerResponse) string {
 }
 
 func callPlannerAPI(apiKey string, request plannerRequest) (plannerResponse, error) {
+	return callPlannerAPIWithUsage(apiKey, request, nil)
+}
+
+func callPlannerAPIWithUsage(apiKey string, request plannerRequest, usage *plannerUsageRecorder) (plannerResponse, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return plannerResponse{}, fmt.Errorf("encode request: %w", err)
@@ -442,12 +478,15 @@ func callPlannerAPI(apiKey string, request plannerRequest) (plannerResponse, err
 		return plannerResponse{}, fmt.Errorf("read API response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		usage.recordOpenAI(0, 0)
 		return plannerResponse{}, fmt.Errorf("OpenAI API returned %s: %s", resp.Status, strings.TrimSpace(responseBody.String()))
 	}
 	var result plannerResponse
 	if err := json.Unmarshal(responseBody.Bytes(), &result); err != nil {
+		usage.recordOpenAI(0, 0)
 		return plannerResponse{}, fmt.Errorf("decode API response: %w", err)
 	}
+	usage.recordOpenAI(result.Usage.InputTokens, result.Usage.OutputTokens)
 	return result, nil
 }
 

@@ -22,6 +22,8 @@ All `/v1` routes require `Authorization: Bearer <token>`. Normal API routes acce
 | GET | `/healthz` | Liveness/readiness response |
 | GET | `/v1/health` | FFmpeg, ffprobe, ImageMagick, and rembg runtime availability |
 | GET | `/v1/capabilities` | Modules and strict tool schemas |
+| GET | `/v1/stats` | In-memory usage stats for the server admin token (admin only) |
+| GET | `/v1/admin/tokens/{id}/stats` | In-memory usage stats for a client token (admin only) |
 | POST | `/v1/admin/tokens` | Create a client token with a required expiry (admin only; raw token returned once) |
 | GET | `/v1/admin/tokens` | List client token metadata (admin only) |
 | DELETE | `/v1/admin/tokens/{id}` | Revoke a client token immediately (admin only) |
@@ -33,6 +35,13 @@ All `/v1` routes require `Authorization: Bearer <token>`. Normal API routes acce
 | GET | `/v1/agent` | WebSocket planner request; optional `session` value keeps a short server-side `evuai` conversation |
 
 The multipart job request has a `module` field, an `options` JSON object, and uploaded file fields. The primary input must use the `file` field for modules that require an asset; the `evuinference` text-to-image capability takes no input file. Additional accepted upload fields depend on the module (`compare_file`, `logo`, `foreground`, `headlines_file`, or `profile_lut`). File paths in `options` are rejected; the server uses private job workspaces and generated output names. Folder batch submission is not included yet.
+
+`GET /v1/stats` requires the server admin token configured with `EVUEDIT_SERVER_TOKEN`; issued client tokens receive `403`. It returns stats recorded for the admin token itself. The admin can inspect an issued client's stats with `/v1/admin/tokens/{id}/stats`. Stats reset when the server restarts and are not written to disk. The response includes logical agent queries, OpenAI queries and API requests, input/output token counts reported by each API, Hugging Face fallback queries, and Hugging Face image inference requests. Image inference does not report text token usage. Counts cover planner requests made through this server's `/v1/agent` WebSocket and image inference jobs submitted to it; standalone CLI calls are not included.
+
+```sh
+curl http://127.0.0.1:8080/v1/stats \
+  -H "Authorization: Bearer $EVUEDIT_CLIENT_TOKEN"
+```
 
 Set `HF_TOKEN` in the server environment to enable the image agent's Hugging Face inference tool. The server enforces a default limit of 20 inference jobs per authenticated client per UTC day; configure it with `--inference-daily-limit`. Usage records are persisted beneath the data directory. See the [inference module guide](modules/evuinference.md) for model/provider configuration, task limits, and logging.
 

@@ -32,6 +32,10 @@ type huggingFaceResponse struct {
 			Content string `json:"content"`
 		} `json:"message"`
 	} `json:"choices"`
+	Usage struct {
+		PromptTokens     int64 `json:"prompt_tokens"`
+		CompletionTokens int64 `json:"completion_tokens"`
+	} `json:"usage"`
 	Error json.RawMessage `json:"error"`
 }
 
@@ -39,6 +43,10 @@ type huggingFaceResponse struct {
 // is not sent during normal evuedit module selection, keeping routine OpenAI
 // requests small.
 func processByHuggingFace(query, model, token, routerNote string, stdout io.Writer) error {
+	return processByHuggingFaceWithUsage(query, model, token, routerNote, stdout, nil)
+}
+
+func processByHuggingFaceWithUsage(query, model, token, routerNote string, stdout io.Writer, usage *plannerUsageRecorder) error {
 	if token == "" {
 		if strings.TrimSpace(routerNote) != "" {
 			fmt.Fprintln(stdout, strings.TrimSpace(routerNote))
@@ -80,6 +88,7 @@ func processByHuggingFace(query, model, token, routerNote string, stdout io.Writ
 		return fmt.Errorf("read Hugging Face response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		usage.recordHuggingFace(0, 0)
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			return fmt.Errorf("Hugging Face returned %s; check HF_TOKEN and enable Inference Providers permission", resp.Status)
 		}
@@ -87,8 +96,10 @@ func processByHuggingFace(query, model, token, routerNote string, stdout io.Writ
 	}
 	var result huggingFaceResponse
 	if err := json.Unmarshal(responseBody, &result); err != nil {
+		usage.recordHuggingFace(0, 0)
 		return fmt.Errorf("decode Hugging Face response: %w", err)
 	}
+	usage.recordHuggingFace(result.Usage.PromptTokens, result.Usage.CompletionTokens)
 	if len(result.Choices) == 0 {
 		if len(result.Error) > 0 && string(result.Error) != "null" {
 			return fmt.Errorf("Hugging Face inference error: %s", strings.TrimSpace(string(result.Error)))

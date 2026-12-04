@@ -90,6 +90,8 @@ type inferenceTool struct {
 	provider inferenceProvider
 }
 
+type inferenceUsageHookKey struct{}
+
 func (inferenceTool) Name() string { return "evuinference" }
 func (inferenceTool) Description() string {
 	return "generate images through configured inference capabilities"
@@ -164,6 +166,9 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 	}
 	started := time.Now()
 	fmt.Fprintf(stdout, "Inference started: capability=%s provider=%s model=%s\n", capability.Name, capability.Provider, capability.Model)
+	if hook, ok := parent.Value(inferenceUsageHookKey{}).(func()); ok {
+		hook()
+	}
 	result, err := provider.Generate(parent, capability, request)
 	duration := time.Since(started)
 	if err != nil {
