@@ -41,3 +41,24 @@ func TestModulesForPlannerAgentRejectsUnknownOrEmptySelection(t *testing.T) {
 		t.Fatal("expected empty agent/module intersection error")
 	}
 }
+
+func TestModulesForPlannerAgentsCombinesAndDeduplicatesAgents(t *testing.T) {
+	gotModules, err := modulesForPlannerAgents([]string{" IMAGE ", "video", "image"}, plannerModules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(gotModules))
+	for _, module := range gotModules {
+		got = append(got, module.Name)
+	}
+	want := []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads", "evuinference"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("modulesForPlannerAgents() = %#v, want %#v", got, want)
+	}
+}
+
+func TestModulesForPlannerAgentsRejectsUnknownAgentInList(t *testing.T) {
+	if _, err := modulesForPlannerAgents([]string{"image", "social"}, plannerModules); err == nil {
+		t.Fatal("expected unknown agent error")
+	}
+}

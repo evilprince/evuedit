@@ -135,12 +135,16 @@ func runServer(args []string, stdout, stderr io.Writer) error {
 }
 
 type jobEvent struct {
-	ID      int64     `json:"id"`
-	JobID   string    `json:"jobId"`
-	Type    string    `json:"type"`
-	At      time.Time `json:"at"`
-	State   string    `json:"state,omitempty"`
-	Message string    `json:"message,omitempty"`
+	ID        int64     `json:"id"`
+	JobID     string    `json:"jobId"`
+	Type      string    `json:"type"`
+	At        time.Time `json:"at"`
+	State     string    `json:"state,omitempty"`
+	Message   string    `json:"message,omitempty"`
+	StepIndex int       `json:"stepIndex,omitempty"`
+	StepID    string    `json:"stepId,omitempty"`
+	Agent     string    `json:"agent,omitempty"`
+	Module    string    `json:"module,omitempty"`
 }
 
 type jobView struct {
@@ -605,13 +609,14 @@ func (s *jobService) capabilities(w http.ResponseWriter) {
 }
 
 type agentPlanRequest struct {
-	Type      string `json:"type"`
-	RequestID string `json:"requestId"`
-	Query     string `json:"query"`
-	Session   string `json:"session,omitempty"`
-	Modules   string `json:"modules,omitempty"`
-	Agent     string `json:"agent,omitempty"`
-	Model     string `json:"model,omitempty"`
+	Type      string   `json:"type"`
+	RequestID string   `json:"requestId"`
+	Query     string   `json:"query"`
+	Session   string   `json:"session,omitempty"`
+	Modules   string   `json:"modules,omitempty"`
+	Agent     string   `json:"agent,omitempty"`
+	Agents    []string `json:"agents,omitempty"`
+	Model     string   `json:"model,omitempty"`
 }
 
 func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
@@ -638,6 +643,8 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 	principal := requestPrincipal(r.Context())
 	s.recordAgentQuery(principal)
 	usage := s.plannerUsageFor(principal)
+	var plannedWorkflow []workflowStepSpec
+	usage.workflowSteps = &plannedWorkflow
 	args := make([]string, 0, 8)
 	if request.Session != "" {
 		args = append(args, "--session", scopedPlannerSession(requestPrincipal(r.Context()), request.Session))
@@ -645,8 +652,15 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 	if request.Modules != "" {
 		args = append(args, "--module", request.Modules)
 	}
+	if request.Agent != "" && len(request.Agents) > 0 {
+		_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.error", "requestId": request.RequestID, "error": "provide either agent or agents, not both"})
+		return
+	}
 	if request.Agent != "" {
 		args = append(args, "--agent", request.Agent)
+	}
+	if len(request.Agents) > 0 {
+		args = append(args, "--agents", strings.Join(request.Agents, ","))
 	}
 	if request.Model != "" {
 		args = append(args, "--model", request.Model)
@@ -666,7 +680,11 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 		_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.error", "requestId": request.RequestID, "error": message})
 		return
 	}
-	_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.result", "requestId": request.RequestID, "output": output.String()})
+	result := map[string]any{"type": "plan.result", "requestId": request.RequestID, "output": output.String()}
+	if len(plannedWorkflow) > 0 {
+		result["steps"] = plannedWorkflow
+	}
+	_ = writeAgentMessage(ctx, connection, result)
 }
 
 func writeAgentMessage(ctx context.Context, connection *websocket.Conn, value any) error {
@@ -795,18 +813,22 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "missing_module", "multipart field module is required")
 		return
 	}
+	isWorkflow := module == workflowModuleName
 	_, exists := s.tools[module]
-	if !exists || s.modules[module].Name == "" {
+	if !isWorkflow && (!exists || s.modules[module].Name == "") {
 		writeAPIError(w, http.StatusBadRequest, "unknown_module", fmt.Sprintf("unknown module %q", module))
 		return
 	}
 	for field := range uploads {
-		if !allowedUploadField(module, field, s.modules) {
+		if isWorkflow && field == "file" {
+			continue
+		}
+		if isWorkflow || !allowedUploadField(module, field, s.modules) {
 			writeAPIError(w, http.StatusBadRequest, "unknown_file_field", fmt.Sprintf("file field %q is not supported for module %q", field, module))
 			return
 		}
 	}
-	if _, ok := uploads["file"]; !ok && toolRequiresProperty(s.modules[module], "file") {
+	if _, ok := uploads["file"]; !ok && (isWorkflow || toolRequiresProperty(s.modules[module], "file")) {
 		writeAPIError(w, http.StatusBadRequest, "missing_file", "upload the primary input using the file field")
 		return
 	}
@@ -815,7 +837,13 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_options", "options must be a JSON object")
 		return
 	}
-	toolArgs, err := buildJobArgs(module, options, uploads, s.modules[module], s.outputDir, id)
+	var toolArgs []string
+	var workflow workflowExecution
+	if isWorkflow {
+		workflow, err = s.prepareWorkflow(json.RawMessage(optionsJSON), uploads["file"], id)
+	} else {
+		toolArgs, err = buildJobArgs(module, options, uploads, s.modules[module], s.outputDir, id)
+	}
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_options", err.Error())
 		return
@@ -827,7 +855,16 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "options_error", "could not encode validated job options")
 		return
 	}
-	if err := os.WriteFile(filepath.Join(workspace, "options.json"), optionsData, 0600); err != nil {
+	optionsFilename := "options.json"
+	if isWorkflow {
+		optionsData, err = json.Marshal(workflow)
+		optionsFilename = "workflow.json"
+		if err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "options_error", "could not encode validated workflow")
+			return
+		}
+	}
+	if err := os.WriteFile(filepath.Join(workspace, optionsFilename), optionsData, 0600); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "storage_error", "could not save job options")
 		return
 	}
@@ -1274,31 +1311,36 @@ func (s *jobService) worker() {
 }
 
 func (s *jobService) runJob(job *serverJob) {
-	tool := s.tools[job.module]
-	contextTool, ok := tool.(ContextTool)
-	if !ok {
-		job.setError("module does not support context-aware execution")
-		job.setState("failed", "Module execution is unavailable")
-		return
-	}
-	args, err := s.readJobArgs(job)
-	if err != nil {
-		job.setError(err.Error())
-		job.setState("failed", err.Error())
-		return
-	}
 	before := outputFileSet(s.outputDir)
 	stdout := jobEventWriter{job: job, eventType: "log"}
 	stderr := jobEventWriter{job: job, eventType: "log"}
-	jobContext := job.ctx
-	if job.module == "evuinference" {
-		jobContext = context.WithValue(jobContext, inferenceUsageHookKey{}, func() {
-			s.statsMu.Lock()
-			defer s.statsMu.Unlock()
-			s.statsForPrincipalLocked(job.ownerTokenID).HuggingFace.ImageInferenceRequests++
-		})
+	var err error
+	if job.module == workflowModuleName {
+		err = s.runWorkflowJob(job, stdout, stderr)
+	} else {
+		tool := s.tools[job.module]
+		contextTool, ok := tool.(ContextTool)
+		if !ok {
+			job.setError("module does not support context-aware execution")
+			job.setState("failed", "Module execution is unavailable")
+			return
+		}
+		args, readErr := s.readJobArgs(job)
+		if readErr != nil {
+			job.setError(readErr.Error())
+			job.setState("failed", readErr.Error())
+			return
+		}
+		jobContext := job.ctx
+		if job.module == "evuinference" {
+			jobContext = context.WithValue(jobContext, inferenceUsageHookKey{}, func() {
+				s.statsMu.Lock()
+				defer s.statsMu.Unlock()
+				s.statsForPrincipalLocked(job.ownerTokenID).HuggingFace.ImageInferenceRequests++
+			})
+		}
+		err = contextTool.RunContext(jobContext, args, stdout, stderr)
 	}
-	err = contextTool.RunContext(jobContext, args, stdout, stderr)
 	created := newOutputFiles(s.outputDir, before)
 	if job.ctx.Err() != nil {
 		removeOutputFiles(s.outputDir, created)

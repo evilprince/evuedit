@@ -75,7 +75,7 @@ console.log(await client.health());
 
 ## Plan with a conversation session
 
-`plan()` uses the authenticated WebSocket endpoint and can pass a caller-chosen session name to the server-side `evuai` planner. Set `OPENAI_API_KEY` in the server environment. Reuse the same session name for follow-up requests; use a different name to start a separate conversation. Set `agent` to `image` or `video` when the caller already knows the task area; this skips the module-routing request and lets the planner choose among that agent's module tools. Omitting `agent` keeps automatic routing.
+`plan()` uses the authenticated WebSocket endpoint and can pass a caller-chosen session name to the server-side `evuai` planner. Set `OPENAI_API_KEY` in the server environment. Reuse the same session name for follow-up requests; use a different name to start a separate conversation. Agent selection is optional: without `agent` or `agents`, OpenAI chooses the appropriate agents and modules. Set `agent` to `image` or `video` to constrain planning to one agent; use `agents` for multiple agents.
 
 ```js
 const first = await client.plan({
@@ -93,6 +93,8 @@ console.log(followUp.output);
 ```
 
 The session history is stored by the server under its data directory with owner-only file permissions. The Node client does not create or infer a session name. Without `session`, each planning request is stateless. This endpoint returns a suggested command; it does not execute it.
+
+Pass `agents: ['image', 'video']` or `agents: 'image,video'` to select multiple agents. If planning returns a multi-agent workflow, `plan.steps` contains each step's agent, module, input reference, and arguments. Pass those steps and the original input asset to `submitWorkflow()` to queue them as one server job. See the [multi-agent workflow guide](../../docs/modules/workflows.md) for the full schema and supported modules.
 
 ## Submit a job
 
@@ -144,6 +146,8 @@ const imageJob = await client.submitJob({
   }
 });
 ```
+
+To run multiple image/video modules sequentially, use `submitWorkflow({ steps, files: { file } })`. Each step declares its `agent`; `inputFrom` is `input` for the first step or `previous` for later steps. The server validates the agent/module pairing and media handoff, then manages file handoff and generated output names.
 
 ## Follow job progress
 
@@ -238,6 +242,7 @@ try {
 - `client.listTokens()` — list token metadata (admin credential required).
 - `client.revokeToken(id)` — revoke a token (admin credential required).
 - `client.submitJob({ module, options?, files, signal? })` — upload files and queue work; resolves to an `EvueditJob`.
+- `client.submitWorkflow({ steps, files, signal? })` — queue a validated two-to-five-step workflow across image/video modules as one job.
 - `job.refresh()` — fetch the latest job snapshot.
 - `job.watch({ after?, reconnect?, maxReconnectDelay? })` — listen to WebSocket events, reconnecting and replaying from the supplied event ID.
 - `job.wait({ pollInterval?, timeout?, signal? })` — poll until a terminal job state.

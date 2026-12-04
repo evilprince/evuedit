@@ -27,7 +27,7 @@ All `/v1` routes require `Authorization: Bearer <token>`. Normal API routes acce
 | POST | `/v1/admin/tokens` | Create a client token with a required expiry (admin only; raw token returned once) |
 | GET | `/v1/admin/tokens` | List client token metadata (admin only) |
 | DELETE | `/v1/admin/tokens/{id}` | Revoke a client token immediately (admin only) |
-| POST | `/v1/jobs` | Submit multipart media and JSON options; returns `202` and a job ID |
+| POST | `/v1/jobs` | Submit a single-module job or an ordered image/video workflow; returns `202` and a job ID |
 | GET | `/v1/jobs/{id}` | Read job state and result filenames |
 | GET | `/v1/jobs/{id}/events?after={eventId}` | WebSocket job and log events; `after` resumes from an event ID |
 | GET | `/v1/jobs/{id}/result` | Download generated files as a ZIP |
@@ -35,6 +35,8 @@ All `/v1` routes require `Authorization: Bearer <token>`. Normal API routes acce
 | GET | `/v1/agent` | WebSocket planner request; optional `session` value keeps a short server-side `evuai` conversation |
 
 The multipart job request has a `module` field, an `options` JSON object, and uploaded file fields. The primary input must use the `file` field for modules that require an asset; the `evuinference` text-to-image capability takes no input file. Additional accepted upload fields depend on the module (`compare_file`, `logo`, `foreground`, `headlines_file`, or `profile_lut`). File paths in `options` are rejected; the server uses private job workspaces and generated output names. Folder batch submission is not included yet.
+
+For sequential image/video transformations, submit `module=workflow`, one uploaded `file`, and `options={"steps":[...]}`. A workflow contains two to five steps across the image and video agents; each step consumes the original upload or the previous step's output and declares its agent. See the [multi-agent workflow guide](modules/workflows.md) for planner and Node client examples, validation rules, and current limitations.
 
 `GET /v1/stats` requires the server admin token configured with `EVUEDIT_SERVER_TOKEN`; issued client tokens receive `403`. It returns stats recorded for the admin token itself. The admin can inspect an issued client's stats with `/v1/admin/tokens/{id}/stats`. Stats reset when the server restarts and are not written to disk. The response includes logical agent queries, OpenAI queries and API requests, input/output token counts reported by each API, Hugging Face fallback queries, and Hugging Face image inference requests. Image inference does not report text token usage. Counts cover planner requests made through this server's `/v1/agent` WebSocket and image inference jobs submitted to it; standalone CLI calls are not included.
 
@@ -115,7 +117,7 @@ kubectl create configmap evuedit-bunny \
 kubectl rollout restart deployment/evuedit-server
 ```
 
-The WebSocket agent endpoint accepts one JSON message per connection: `{ "type": "plan", "requestId": "...", "query": "...", "session": "optional-name" }`. It replies with `plan.result` and the suggested command text, or `plan.error`. Planning requires `OPENAI_API_KEY` in the server environment. Session history is persisted under `<data-dir>/.evuedit/sessions/`; names are caller supplied and sessions are serialized by the server to prevent concurrent updates from overwriting one another.
+The WebSocket agent endpoint accepts one JSON message per connection: `{ "type": "plan", "requestId": "...", "query": "...", "session": "optional-name", "agents": ["image", "video"] }`. The `agents` field is optional; without it OpenAI chooses the agent/module set. It replies with `plan.result` and suggested output, plus structured `steps` for multi-agent workflows, or `plan.error`. Planning requires `OPENAI_API_KEY` in the server environment. Session history is persisted under `<data-dir>/.evuedit/sessions/`; names are caller supplied and sessions are serialized by the server to prevent concurrent updates from overwriting one another.
 
 ## Docker
 

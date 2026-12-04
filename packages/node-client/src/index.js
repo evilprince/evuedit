@@ -242,15 +242,28 @@ export class EvueditClient {
     return withCallback(promise, callback);
   }
 
-  plan({ query, session, modules, agent, model, signal, timeout = 180000 } = {}, callback) {
-    const promise = this._plan({ query, session, modules, agent, model, signal, timeout });
+  plan({ query, session, modules, agent, agents, model, signal, timeout = 180000 } = {}, callback) {
+    const promise = this._plan({ query, session, modules, agent, agents, model, signal, timeout });
     return withCallback(promise, callback);
   }
 
-  async _plan({ query, session, modules, agent, model, signal, timeout }) {
+  async _plan({ query, session, modules, agent, agents, model, signal, timeout }) {
     if (typeof query !== 'string' || !query.trim()) throw new TypeError('query is required');
     if (session !== undefined && (typeof session !== 'string' || !session.trim())) throw new TypeError('session must be a non-empty string when provided');
     if (agent !== undefined && !['image', 'video'].includes(agent)) throw new TypeError('agent must be image or video when provided');
+    if (agent !== undefined && agents !== undefined) throw new TypeError('provide either agent or agents, not both');
+    let agentList;
+    if (typeof agents === 'string') {
+      agentList = agents.split(',').map((value) => value.trim());
+      if (agentList.some((value) => !value)) throw new TypeError('agents contains an empty agent');
+    }
+    else if (agents !== undefined) {
+      if (!Array.isArray(agents)) throw new TypeError('agents must be a comma-separated string or an array');
+      agentList = agents;
+    }
+    if (agentList && (agentList.length === 0 || agentList.some((name) => !['image', 'video'].includes(name)))) {
+      throw new TypeError('agents must contain image and/or video');
+    }
     if (signal?.aborted) throw signal.reason ?? new Error('Planning request was aborted');
     const requestId = randomUUID();
     const url = toAgentWebSocketURL(this.baseURL);
@@ -277,7 +290,7 @@ export class EvueditClient {
       };
       signal?.addEventListener('abort', onAbort, { once: true });
       socket.on('open', () => {
-        socket.send(JSON.stringify({ type: 'plan', requestId, query, session, modules, agent, model }));
+        socket.send(JSON.stringify({ type: 'plan', requestId, query, session, modules, agent, agents: agentList, model }));
       });
       socket.on('message', (raw) => {
         let message;
@@ -289,7 +302,7 @@ export class EvueditClient {
         if (message.type === 'plan.error') {
           finish(new EvueditAPIError(message.error ?? 'Planner request failed', { code: 'plan_error', body: message }));
         } else if (message.type === 'plan.result') {
-          finish(null, { requestId, output: message.output ?? '' });
+          finish(null, { requestId, output: message.output ?? '', ...(Array.isArray(message.steps) ? { steps: message.steps } : {}) });
         }
       });
       socket.on('unexpected-response', (_request, response) => {
@@ -316,6 +329,23 @@ export class EvueditClient {
   submitJob({ module, options = {}, files = {}, signal } = {}, callback) {
     const promise = this._submitJob({ module, options, files, signal }).then((snapshot) => new EvueditJob(this, snapshot));
     return withCallback(promise, callback);
+  }
+
+  submitWorkflow({ steps, files = {}, signal } = {}, callback) {
+    if (!Array.isArray(steps) || steps.length < 2 || steps.length > 5) throw new TypeError('workflow steps must contain two to five steps');
+    if (!files.file) throw new TypeError('workflow requires files.file as its initial image');
+    if (Object.keys(files).some((field) => field !== 'file')) throw new TypeError('workflow accepts only the initial files.file upload');
+    const expectedAgent = new Map([['evubgrm', 'image'], ['evufilters', 'image'], ['evuthumb', 'image'], ['evumotion', 'video'], ['preset', 'video']]);
+    for (const [index, step] of steps.entries()) {
+      if (!step || !expectedAgent.has(step.module)) throw new TypeError(`workflow step ${index + 1} has an unsupported module`);
+      if (step.agent !== expectedAgent.get(step.module)) throw new TypeError(`workflow step ${index + 1} agent does not match its module`);
+      const inputFrom = index === 0 ? 'input' : 'previous';
+      if (step.inputFrom !== inputFrom) throw new TypeError(`workflow step ${index + 1} inputFrom must be ${inputFrom}`);
+      if (!step.arguments || typeof step.arguments !== 'object' || Array.isArray(step.arguments)) {
+        throw new TypeError(`workflow step ${index + 1} arguments must be an object`);
+      }
+    }
+    return this.submitJob({ module: 'workflow', options: { steps }, files, signal }, callback);
   }
 
   async _submitJob({ module, options, files, signal }) {

@@ -80,6 +80,46 @@ test('plan only accepts supported agent names', async () => {
   await assert.rejects(client.plan({ query: 'make an image', agent: 'social' }), /agent must be image or video/);
 });
 
+test('plan accepts agent arrays and comma-separated agent lists', async (t) => {
+  const messages = [];
+  const fixture = await startSocketFixture((socket) => {
+    socket.on('message', (raw) => {
+      const message = JSON.parse(raw.toString());
+      messages.push(message);
+      socket.send(JSON.stringify({ type: 'plan.result', requestId: message.requestId, output: 'workflow' }));
+    });
+  });
+  t.after(fixture.close);
+
+  await fixture.client.plan({ query: 'remove the background and animate', agents: ['image', 'video'] });
+  await fixture.client.plan({ query: 'remove the background and animate', agents: 'image, video' });
+  assert.deepEqual(messages.map(({ agents }) => agents), [['image', 'video'], ['image', 'video']]);
+});
+
+test('plan rejects invalid or conflicting agent lists', async () => {
+  const client = new EvueditClient({ baseURL: 'http://127.0.0.1:1', token: 'test-token' });
+  await assert.rejects(client.plan({ query: 'make an image', agents: [] }), /agents must contain image and\/or video/);
+  await assert.rejects(client.plan({ query: 'make an image', agents: ['image', 'social'] }), /agents must contain image and\/or video/);
+  await assert.rejects(client.plan({ query: 'make an image', agent: 'image', agents: ['video'] }), /provide either agent or agents/);
+});
+
+test('submitWorkflow requires every step to name a matching agent and ordered input', async () => {
+  const client = new EvueditClient({ baseURL: 'http://127.0.0.1:1', token: 'test-token' });
+  const steps = [
+    { agent: 'image', module: 'evubgrm', inputFrom: 'input', arguments: {} },
+    { agent: 'video', module: 'evumotion', inputFrom: 'previous', arguments: {} }
+  ];
+  client.submitJob = async (request) => request;
+
+  const submitted = await client.submitWorkflow({ steps, files: { file: './product.jpg' } });
+  assert.equal(submitted.module, 'workflow');
+  assert.deepEqual(submitted.options.steps, steps);
+  assert.deepEqual(submitted.files, { file: './product.jpg' });
+  assert.throws(() => client.submitWorkflow({ steps: [{ ...steps[0], agent: 'video' }, steps[1]], files: { file: './product.jpg' } }), /agent does not match its module/);
+  assert.throws(() => client.submitWorkflow({ steps: [steps[0], { ...steps[1], inputFrom: 'input' }], files: { file: './product.jpg' } }), /inputFrom must be previous/);
+  assert.throws(() => client.submitWorkflow({ steps, files: { file: './product.jpg', logo: './logo.png' } }), /only the initial files.file upload/);
+});
+
 test('plan abort closes the WebSocket and rejects the request', async (t) => {
   let received;
   let disconnected;

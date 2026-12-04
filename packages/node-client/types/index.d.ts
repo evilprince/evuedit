@@ -67,12 +67,28 @@ export interface SubmitJobOptions {
   signal?: AbortSignal;
 }
 
+export interface WorkflowStep {
+  agent: 'image' | 'video';
+  module: 'evubgrm' | 'evufilters' | 'evuthumb' | 'evumotion' | 'preset';
+  /** First step uses input; subsequent steps consume the immediately previous step's output. */
+  inputFrom: 'input' | 'previous';
+  arguments: Record<string, unknown>;
+}
+
+export interface SubmitWorkflowOptions {
+  steps: WorkflowStep[];
+  files: Record<string, string | { path: string; filename?: string } | { data: Buffer | Uint8Array; filename: string }>;
+  signal?: AbortSignal;
+}
+
 export interface PlanOptions {
   query: string;
   /** Optional caller-chosen conversation key, for example "campaign-42". */
   session?: string;
-  /** Skip module routing and plan directly within the selected agent's module tools. Currently: image or video. */
+  /** Restrict planning to one agent. Omit to let OpenAI identify the agent. */
   agent?: 'image' | 'video';
+  /** Optional set of agents to consider. Accepts an array or comma-separated string; omit to let OpenAI choose. */
+  agents?: Array<'image' | 'video'> | string;
   modules?: string;
   model?: string;
   timeout?: number;
@@ -82,6 +98,8 @@ export interface PlanOptions {
 export interface PlanResult {
   requestId: string;
   output: string;
+  /** Ordered image/video workflow plan when the request needs multiple modules. */
+  steps?: WorkflowStep[];
 }
 
 export interface JobSnapshot {
@@ -105,6 +123,10 @@ export interface JobEvent {
   at: string;
   state?: string;
   message?: string;
+  stepIndex?: number;
+  stepId?: string;
+  agent?: 'image' | 'video';
+  module?: string;
 }
 
 export interface WatchOptions {
@@ -162,4 +184,5 @@ export class EvueditClient {
   revokeToken(tokenId: string, callback?: NodeCallback<ClientToken>): Promise<ClientToken> | void;
   plan(options: PlanOptions, callback?: NodeCallback<PlanResult>): Promise<PlanResult> | void;
   submitJob(options: SubmitJobOptions, callback?: NodeCallback<EvueditJob>): Promise<EvueditJob> | void;
+  submitWorkflow(options: SubmitWorkflowOptions, callback?: NodeCallback<EvueditJob>): Promise<EvueditJob> | void;
 }
