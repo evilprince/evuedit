@@ -204,6 +204,19 @@ export class EvueditClient {
     return withCallback(this._request('/v1/capabilities'), callback);
   }
 
+  stats(callback) {
+    if (!this.adminToken) throw new TypeError('adminToken is required to read server usage stats');
+    return withCallback(this._request('/v1/stats', { authToken: this.adminToken }), callback);
+  }
+
+  tokenStats(tokenId, callback) {
+    if (!this.adminToken) throw new TypeError('adminToken is required to read client usage stats');
+    if (typeof tokenId !== 'string' || !tokenId.trim()) throw new TypeError('tokenId is required');
+    return withCallback(this._request(`/v1/admin/tokens/${encodeURIComponent(tokenId)}/stats`, {
+      authToken: this.adminToken
+    }), callback);
+  }
+
   createToken({ name, expiresIn, expiresAt } = {}, callback) {
     if (!this.adminToken) throw new TypeError('adminToken is required to create client tokens');
     const promise = this._request('/v1/admin/tokens', {

@@ -32,6 +32,34 @@ export interface CreatedClientToken extends ClientToken {
   token: string;
 }
 
+export interface ProviderTokenStats {
+  queries: number;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface HuggingFaceTokenStats {
+  fallbackQueries: number;
+  fallbackRequests: number;
+  inputTokens: number;
+  outputTokens: number;
+  imageInferenceRequests: number;
+}
+
+export interface TokenUsageStats {
+  queries: number;
+  openai: ProviderTokenStats;
+  huggingFace: HuggingFaceTokenStats;
+}
+
+export interface TokenStatsResponse {
+  scope: 'since_server_start';
+  principalId: string;
+  startedAt: string;
+  stats: TokenUsageStats;
+}
+
 export interface SubmitJobOptions {
   module: string;
   options?: Record<string, unknown>;
@@ -127,6 +155,8 @@ export class EvueditClient {
   constructor(options: ClientOptions);
   health(callback?: NodeCallback<Record<string, unknown>>): Promise<Record<string, unknown>> | void;
   capabilities(callback?: NodeCallback<Record<string, unknown>>): Promise<Record<string, unknown>> | void;
+  stats(callback?: NodeCallback<TokenStatsResponse>): Promise<TokenStatsResponse> | void;
+  tokenStats(tokenId: string, callback?: NodeCallback<TokenStatsResponse>): Promise<TokenStatsResponse> | void;
   createToken(options: CreateTokenOptions, callback?: NodeCallback<CreatedClientToken>): Promise<CreatedClientToken> | void;
   listTokens(callback?: NodeCallback<{ tokens: ClientToken[] }>): Promise<{ tokens: ClientToken[] }> | void;
   revokeToken(tokenId: string, callback?: NodeCallback<ClientToken>): Promise<ClientToken> | void;

@@ -55,6 +55,13 @@ const issued = await admin.createToken({
 
 The server stores only a hash of each token. `expiresAt` is an RFC3339 timestamp; alternatively, use `expiresIn` in seconds (60 seconds through 10 years). The server rejects expired tokens automatically. Use `admin.listTokens()` to list token metadata and `admin.revokeToken(issued.id)` to revoke access early. Client tokens are scoped to their own jobs and planner sessions. The admin credential is required for all three token-management methods.
 
+Read server usage stats or inspect an issued client's usage with the admin client. These endpoints require `EVUEDIT_SERVER_TOKEN`; regular client tokens cannot access stats. Values are held in server memory and reset when the server restarts.
+
+```js
+console.log(await admin.stats());
+console.log(await admin.tokenStats(issued.id));
+```
+
 The user can then use the issued token with the normal client API:
 
 ```js
@@ -225,6 +232,8 @@ try {
 - `new EvueditClient({ baseURL, token, timeout?, fetchImpl? })`
 - `client.health()` — server and media-tool status.
 - `client.capabilities()` — supported modules and tool schemas.
+- `client.stats()` — server-token usage stats (admin credential required).
+- `client.tokenStats(id)` — usage stats for one issued client token (admin credential required).
 - `client.createToken({ name, expiresIn | expiresAt })` — create an expiring client token (admin credential required).
 - `client.listTokens()` — list token metadata (admin credential required).
 - `client.revokeToken(id)` — revoke a token (admin credential required).
