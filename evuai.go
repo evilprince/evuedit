@@ -35,7 +35,7 @@ var plannerModules = []plannerModule{
 	{Name: "evuthumb", Description: "Create YouTube, Instagram, or Facebook thumbnails from an image using a built-in template; supports regular headlines or structured JSON content with branding, rich text, and overlay assets. Server deployments can publish generated images to a configured Bunny CDN."},
 	{Name: "evumotion", Description: "Create a short animated portrait video from a still image, headline, and motion template."},
 	{Name: "evuads", Description: "Generate image assets for Google Ads campaign types, with optional logo assets."},
-	{Name: "evuinference", Description: "Use a named image-generation capability from the inference agent. Enabled capabilities, task/input contract, limits, and license notes are server-configured; provider, model, endpoints, and credentials stay server-side."},
+	{Name: "evuinference", Description: "Use enabled inference capabilities for image generation or long-form text generation. Task/input contracts and limits are server-configured; provider, model, endpoints, and credentials stay server-side."},
 }
 
 type plannerAgent struct {
@@ -47,7 +47,7 @@ type plannerAgent struct {
 var plannerAgents = []plannerAgent{
 	{Name: "image", Description: "Edit, compose, resize, and prepare image assets.", Modules: []string{"evufilters", "evubgrm", "evuthumb", "evuads"}},
 	{Name: "video", Description: "Create animated videos and apply video color presets.", Modules: []string{"preset", "evumotion"}},
-	{Name: "inference", Description: "Generate image assets using enabled, server-configured inference models and capabilities; can augment image or video workflows.", Modules: []string{"evuinference"}},
+	{Name: "inference", Description: "Generate image assets or long-form text using enabled, server-configured inference models and capabilities; can augment image or video workflows.", Modules: []string{"evuinference"}},
 }
 
 type plannerTool struct {
@@ -553,12 +553,17 @@ func plannerAgentDescriptions(modules []plannerModule) string {
 			continue
 		}
 		for _, capability := range registry.Capabilities {
-			if !capability.Enabled {
+			active, capabilityErr := inferenceCapabilityEnabled(capability.Name)
+			if capabilityErr != nil || !active {
 				continue
 			}
-			fmt.Fprintf(&description, "  Capability %s (task: %s): %s Inputs: %s. Settings: %s. Limits: prompt=%d chars, dimensions=%d-%d in multiples of %d, max pixels=%d. License notes: %s\n",
-				capability.Name, capability.Task, capability.Description, strings.Join(capability.Inputs, ", "), strings.Join(capability.Settings, ", "),
-				capability.Limits.PromptCharacters, capability.Limits.MinDimension, capability.Limits.MaxDimension, capability.Limits.DimensionMultiple, capability.Limits.MaxPixels, capability.LicenseNotes)
+			fmt.Fprintf(&description, "  Capability %s (task: %s): %s Inputs: %s. Settings: %s. ", capability.Name, capability.Task, capability.Description, strings.Join(capability.Inputs, ", "), strings.Join(capability.Settings, ", "))
+			if capability.Task == "text-generation" {
+				fmt.Fprintf(&description, "Limits: prompt=%d characters, max_tokens=%d. ", capability.Limits.PromptCharacters, capability.Limits.MaxTokens)
+			} else {
+				fmt.Fprintf(&description, "Limits: prompt=%d characters, dimensions=%d-%d in multiples of %d, max pixels=%d. ", capability.Limits.PromptCharacters, capability.Limits.MinDimension, capability.Limits.MaxDimension, capability.Limits.DimensionMultiple, capability.Limits.MaxPixels)
+			}
+			fmt.Fprintf(&description, "License notes: %s\n", capability.LicenseNotes)
 		}
 	}
 	return description.String()
@@ -654,7 +659,7 @@ func selectPlannerModules(moduleList string) ([]plannerModule, error) {
 	var selected []plannerModule
 	for _, module := range plannerModules {
 		if module.Name == "evuinference" {
-			enabled, err := inferenceCapabilityEnabled("generate_image")
+			enabled, err := anyInferenceCapabilityEnabled()
 			if err != nil {
 				return nil, err
 			}
@@ -1032,7 +1037,7 @@ func loadPlannerTools(moduleList string) ([]plannerTool, error) {
 			continue
 		}
 		if module == "evuinference" {
-			enabled, err := inferenceCapabilityEnabled("generate_image")
+			enabled, err := anyInferenceCapabilityEnabled()
 			if err != nil {
 				return nil, err
 			}
@@ -1048,15 +1053,28 @@ func loadPlannerTools(moduleList string) ([]plannerTool, error) {
 		if err := json.Unmarshal(data, &definitions); err != nil {
 			return nil, fmt.Errorf("parse %s schema: %w", module, err)
 		}
+		moduleToolCount := 0
 		for _, definition := range definitions {
+			if module == "evuinference" {
+				enabled, err := inferenceCapabilityEnabled(definition.Name)
+				if err != nil {
+					return nil, err
+				}
+				if !enabled {
+					continue
+				}
+			}
 			tools = append(tools, definition)
+			moduleToolCount++
 		}
-		found[module] = true
+		if module != "evuinference" || moduleToolCount > 0 {
+			found[module] = true
+		}
 	}
 	for module := range wanted {
 		if !found[module] {
 			if module == "evuinference" {
-				return nil, errors.New("inference capability generate_image is disabled or unavailable")
+				return nil, errors.New("no enabled inference capabilities are available")
 			}
 			return nil, fmt.Errorf("unknown module %q", module)
 		}
@@ -1074,7 +1092,8 @@ func printSuggestion(w io.Writer, call plannerOutput) error {
 	}
 	module := ""
 	for _, candidate := range []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads", "evuinference"} {
-		if strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads", "evuinference": "generate_image"}[candidate]) {
+		isInferenceTool := candidate == "evuinference" && (strings.Contains(call.Name, "generate_image") || strings.Contains(call.Name, "generate_text"))
+		if isInferenceTool || candidate != "evuinference" && strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads"}[candidate]) {
 			module = candidate
 			break
 		}

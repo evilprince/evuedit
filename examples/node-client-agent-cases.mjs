@@ -34,6 +34,12 @@ const cases = [
     expectedAgents: ['inference']
   },
   {
+    name: 'inference long-form text generation',
+    agent: 'inference',
+    query: 'Write a detailed 12-section guide for first-time urban gardeners, including a planting calendar, container choices, watering schedule, pest prevention, and a month-by-month maintenance checklist.',
+    expectedAgents: ['inference']
+  },
+  {
     name: 'image plus inference agents',
     agents: ['image', 'inference'],
     query: 'Generate a square studio image of a reusable water bottle on a clean pastel background, then prepare it for an Instagram product thumbnail with the headline HYDRATE BETTER.',

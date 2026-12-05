@@ -1,0 +1,151 @@
+# Evuedit Python client
+
+Synchronous Python client for the Evuedit processing server. It supports authenticated job submission, planner and suggestion WebSockets, status and progress tracking, cancellation, result downloads, capabilities, and admin token/statistics APIs.
+
+Created by **evaevilp** ( [shubham.iit17@gmail.com](mailto:shubham.iit17@gmail.com) ).
+
+Requires Python 3.9 or later.
+
+## Install from this repository
+
+```sh
+python -m pip install -e ./packages/python-client
+```
+
+The client uses HTTP for job and admin APIs and WebSockets for planning, tool suggestions, and job events, matching the server and Node client.
+
+## Connect and inspect available modules
+
+```python
+import os
+from evuedit_client import EvueditClient
+
+client = EvueditClient(
+    base_url=os.environ.get("EVUEDIT_SERVER_URL", "http://127.0.0.1:8080"),
+    token=os.environ["EVUEDIT_CLIENT_TOKEN"],
+)
+
+print(client.health())
+for module in client.capabilities()["modules"]:
+    print(module["name"], module["description"])
+    for tool in module["tools"]:
+        print("  ", tool["name"], tool["description"])
+```
+
+## Plan a prompt
+
+`plan()` sends an authenticated WebSocket request to `/v1/agent`. Planning returns suggestions and does not start a job.
+
+```python
+plan = client.plan(
+    "Create a warm Instagram food thumbnail with the headline FRESH FROM THE GRILL",
+    agents=["image", "inference"],
+    session="campaign-42",
+)
+print(plan["output"])
+print(plan.get("steps", []))
+```
+
+Use `agent="image"` for one agent or `agents=["image", "inference"]` for several. Omit both to let OpenAI choose.
+
+## Suggest caller-defined tools
+
+`suggest_tools()` sends only the provided query, description, and function schemas. It returns suggestions as data; it does not execute them, add Evuedit tools, use session history, or fall back to another provider.
+
+```python
+suggestion = client.suggest_tools(
+    "Create an Instagram post for our coffee launch",
+    "Prepares and publishes branded social media content.",
+    [{
+        "type": "function",
+        "name": "prepare_instagram_post",
+        "description": "Prepare an image post for Instagram.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Image prompt"},
+                "aspect_ratio": {"type": "string", "enum": ["1:1", "4:5"], "description": "Image ratio"},
+            },
+            "required": ["prompt", "aspect_ratio"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    }],
+)
+print(suggestion["suggestions"])
+```
+
+The server needs `OPENAI_API_KEY`. Keep provider credentials on the server.
+
+## Submit a job and wait for the result
+
+```python
+job = client.submit_job(
+    "evuthumb",
+    options={"template": "street-food", "platform": "youtube", "headline": "FRESH FROM THE GRILL"},
+    files={"file": "./dish.jpg"},
+)
+print("job id:", job.id)
+
+result = job.wait(poll_interval=1, timeout=600)
+if result["state"] != "succeeded":
+    raise RuntimeError(result.get("error") or "job ended as " + result["state"])
+
+if result.get("resultUrls"):
+    print(result["resultUrls"])
+else:
+    print(job.download_result("./dish-results.zip"))
+```
+
+Uploads can be filesystem paths, `{"path": ..., "filename": ...}` mappings, `{"data": bytes, "filename": ...}` mappings, or `(bytes, filename)` pairs. Modules without file input, such as `evuinference`, can omit `files`.
+
+## Submit an image/video workflow
+
+```python
+workflow = client.submit_workflow(
+    steps=[
+        {"agent": "image", "module": "evubgrm", "inputFrom": "input", "arguments": {}},
+        {"agent": "video", "module": "evumotion", "inputFrom": "previous", "arguments": {"template": "product-promo"}},
+    ],
+    files={"file": "./product.png"},
+)
+print(workflow.id)
+print(workflow.wait(timeout=600)["state"])
+```
+
+Workflows accept two to five ordered steps. Each step's agent/module pairing and input handoff are validated by the client and server.
+
+## Watch live job events
+
+```python
+with job.watch() as events:
+    for event in events:
+        print(event["type"], event.get("message", ""))
+        if event["type"] in {"succeeded", "failed", "canceled"}:
+            break
+```
+
+The event iterator reconnects and resumes from the last event ID by default. Call `job.cancel()` to request server-side cancellation.
+
+## Admin APIs
+
+Use a separate trusted backend client with the admin token to manage client tokens and read usage statistics:
+
+```python
+admin = EvueditClient(
+    base_url=os.environ["EVUEDIT_SERVER_URL"],
+    admin_token=os.environ["EVUEDIT_SERVER_TOKEN"],
+)
+token = admin.create_token("customer-123", expires_in=86400)
+print(admin.token_stats(token["id"]))
+```
+
+Do not expose `EVUEDIT_SERVER_TOKEN` to browser or end-user code. Use `client.close()` or a `with EvueditClient(...) as client:` block to close the underlying HTTP session.
+
+## API summary
+
+- `health()`, `capabilities()`, `plan(...)`, `suggest_tools(...)`
+- `submit_job(...)`, `submit_workflow(...)`
+- `job.refresh()`, `job.wait(...)`, `job.watch(...)`, `job.cancel()`, `job.download_result(...)`
+- `stats()`, `token_stats(...)`, `create_token(...)`, `list_tokens()`, `revoke_token(...)` (admin token required)
+- Errors returned by the server raise `EvueditAPIError`, with `status`, `code`, and `body` attributes when available.

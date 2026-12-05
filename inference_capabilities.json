@@ -23,6 +23,26 @@
       },
       "licenseNotes": "Apache-2.0. Hugging Face model page currently requires account information sharing before provider use. Verify model and provider availability before deployment.",
       "estimatedCostUSD": null
+    },
+    {
+      "name": "generate_text",
+      "description": "Generate long-form text from a prompt using the Qwen2.5 72B Instruct conversational language model.",
+      "task": "text-generation",
+      "provider": "huggingface",
+      "model": "Qwen/Qwen2.5-72B-Instruct",
+      "providerModelID": "Qwen/Qwen2.5-72B-Instruct",
+      "enabled": true,
+      "inputs": ["prompt"],
+      "settings": ["max_tokens"],
+      "limits": {
+        "promptCharacters": 32000,
+        "maxTokens": 8192,
+        "maxOutputBytes": 1048576,
+        "timeoutSeconds": 300,
+        "retryUnavailable": 0
+      },
+      "licenseNotes": "Qwen License. Review the Qwen2.5 model license and applicable use restrictions before deployment.",
+      "estimatedCostUSD": null
     }
   ]
 }

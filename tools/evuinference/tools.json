@@ -15,5 +15,22 @@
       "additionalProperties": false
     },
     "strict": true
+  },
+  {
+    "type": "function",
+    "name": "generate_text",
+    "description": "Generate long-form text using the server-configured Qwen inference capability. Provide a prompt and maximum output token count; do not provide model IDs, provider names, endpoints, or credentials.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "capability": { "type": "string", "enum": ["generate_text"], "description": "Select the long-text generation capability." },
+        "prompt": { "type": "string", "description": "The user request or source material to turn into long-form text. Maximum 32000 characters." },
+        "max_tokens": { "type": "integer", "description": "Maximum generated tokens, from 1 through 8192." },
+        "output": { "type": "string", "description": "Output text filename, not a path. Use a .txt filename." }
+      },
+      "required": ["capability", "prompt", "max_tokens", "output"],
+      "additionalProperties": false
+    },
+    "strict": true
   }
 ]

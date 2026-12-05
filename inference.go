@@ -52,6 +52,7 @@ type inferenceCapability struct {
 
 type inferenceLimits struct {
 	PromptCharacters  int   `json:"promptCharacters"`
+	MaxTokens         int   `json:"maxTokens"`
 	MinDimension      int   `json:"minDimension"`
 	MaxDimension      int   `json:"maxDimension"`
 	DimensionMultiple int   `json:"dimensionMultiple"`
@@ -67,6 +68,11 @@ type inferenceRequest struct {
 	Height int    `json:"height"`
 }
 
+type inferenceTextRequest struct {
+	Prompt    string
+	MaxTokens int
+}
+
 type inferenceResult struct {
 	Image        []byte
 	ContentType  string
@@ -75,6 +81,9 @@ type inferenceResult struct {
 	Duration     time.Duration
 	RequestID    string
 	EstimatedUSD *float64
+	Text         string
+	InputTokens  int64
+	OutputTokens int64
 }
 
 type inferenceProvider interface {
@@ -94,7 +103,7 @@ type inferenceUsageHookKey struct{}
 
 func (inferenceTool) Name() string { return "evuinference" }
 func (inferenceTool) Description() string {
-	return "generate images through configured inference capabilities"
+	return "generate images and long-form text through configured inference capabilities"
 }
 func (tool inferenceTool) Run(args []string, stdout, stderr io.Writer) error {
 	return tool.RunContext(context.Background(), args, stdout, stderr)
@@ -103,11 +112,13 @@ func (tool inferenceTool) Run(args []string, stdout, stderr io.Writer) error {
 func (tool inferenceTool) RunContext(parent context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("evuinference", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	prompt := fs.String("prompt", "", "image description prompt")
+	prompt := fs.String("prompt", "", "image description or text-generation prompt")
+	capabilityName := fs.String("capability", "generate_image", "configured inference capability")
 	width := fs.Int("width", 1024, "output width (256-1024, multiple of 64)")
 	height := fs.Int("height", 1024, "output height (256-1024, multiple of 64)")
-	output := fs.String("output", "generated-image.png", "output PNG filename written under ~/evueditout")
-	check := fs.Bool("check", false, "verify configured Hugging Face provider/model availability without generating an image")
+	maxTokens := fs.Int("max-tokens", 8192, "maximum generated text tokens (1-8192)")
+	output := fs.String("output", "", "output filename written under ~/evueditout")
+	check := fs.Bool("check", false, "verify configured Hugging Face provider/model availability without generating output")
 	fs.Usage = func() { printInferenceHelp(stdout) }
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -122,12 +133,23 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 	if err != nil {
 		return err
 	}
-	capability, ok := findInferenceCapability(registry, "generate_image")
+	capability, ok := findInferenceCapability(registry, *capabilityName)
 	if !ok || !capability.Enabled {
-		return errors.New("inference capability generate_image is disabled or unavailable")
+		return fmt.Errorf("inference capability %s is disabled or unavailable", *capabilityName)
+	}
+	if *output == "" {
+		if capability.Task == "text-generation" {
+			*output = "generated-text.txt"
+		} else {
+			*output = "generated-image.png"
+		}
 	}
 	if *check {
-		if strings.TrimSpace(*prompt) != "" || *width != 1024 || *height != 1024 || *output != "generated-image.png" {
+		defaultOutput := "generated-image.png"
+		if capability.Task == "text-generation" {
+			defaultOutput = "generated-text.txt"
+		}
+		if strings.TrimSpace(*prompt) != "" || *width != 1024 || *height != 1024 || *maxTokens != 8192 || *output != defaultOutput {
 			return errors.New("--check cannot be combined with generation options")
 		}
 		if err := verifyHuggingFaceProviderMapping(parent, capability); err != nil {
@@ -135,6 +157,9 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 		}
 		fmt.Fprintf(stdout, "Inference capability ready: %s provider=%s model=%s route=%s\n", capability.Name, capability.Provider, capability.Model, capability.ProviderModelID)
 		return nil
+	}
+	if capability.Task == "text-generation" {
+		return tool.runText(parent, capability, inferenceTextRequest{Prompt: *prompt, MaxTokens: *maxTokens}, *output, stdout)
 	}
 	request := inferenceRequest{Prompt: *prompt, Width: *width, Height: *height}
 	if err := validateInferenceRequest(capability, request); err != nil {
@@ -166,10 +191,10 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 	}
 	started := time.Now()
 	fmt.Fprintf(stdout, "Inference started: capability=%s provider=%s model=%s\n", capability.Name, capability.Provider, capability.Model)
-	if hook, ok := parent.Value(inferenceUsageHookKey{}).(func()); ok {
-		hook()
-	}
 	result, err := provider.Generate(parent, capability, request)
+	if hook, ok := parent.Value(inferenceUsageHookKey{}).(func(string, int64, int64)); ok {
+		hook(capability.Task, result.InputTokens, result.OutputTokens)
+	}
 	duration := time.Since(started)
 	if err != nil {
 		fmt.Fprintf(stdout, "Inference failed: capability=%s provider=%s model=%s duration=%s cost=not-reported\n", capability.Name, capability.Provider, capability.Model, duration.Round(time.Millisecond))
@@ -212,6 +237,68 @@ func inferenceCostLabel(estimatedUSD *float64) string {
 	return fmt.Sprintf("estimated_cost_usd=%.6f", *estimatedUSD)
 }
 
+func (tool inferenceTool) runText(parent context.Context, capability inferenceCapability, request inferenceTextRequest, output string, stdout io.Writer) error {
+	if strings.TrimSpace(request.Prompt) == "" || len([]rune(request.Prompt)) > capability.Limits.PromptCharacters {
+		return fmt.Errorf("prompt must be non-empty and at most %d characters", capability.Limits.PromptCharacters)
+	}
+	if request.MaxTokens < 1 || request.MaxTokens > capability.Limits.MaxTokens {
+		return fmt.Errorf("max_tokens must be between 1 and %d", capability.Limits.MaxTokens)
+	}
+	if !safeInferenceFilename(output) || strings.ToLower(filepath.Ext(output)) != ".txt" {
+		return errors.New("--output must be a .txt filename only")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("resolve home directory: %w", err)
+	}
+	outputDir := filepath.Join(home, "evueditout")
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		return fmt.Errorf("create output directory: %w", err)
+	}
+	outputPath := filepath.Join(outputDir, output)
+	if _, err := os.Stat(outputPath); err == nil {
+		return fmt.Errorf("output file already exists: %s", output)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	provider := tool.provider
+	if provider == nil {
+		provider, err = configuredInferenceProvider(capability)
+		if err != nil {
+			return err
+		}
+	}
+	started := time.Now()
+	fmt.Fprintf(stdout, "Inference started: capability=%s provider=%s model=%s\n", capability.Name, capability.Provider, capability.Model)
+	result, err := provider.Generate(parent, capability, inferenceRequest{Prompt: request.Prompt, Width: request.MaxTokens})
+	if hook, ok := parent.Value(inferenceUsageHookKey{}).(func(string, int64, int64)); ok {
+		hook(capability.Task, result.InputTokens, result.OutputTokens)
+	}
+	duration := time.Since(started)
+	if err != nil {
+		fmt.Fprintf(stdout, "Inference failed: capability=%s provider=%s model=%s duration=%s cost=not-reported\n", capability.Name, capability.Provider, capability.Model, duration.Round(time.Millisecond))
+		return err
+	}
+	if int64(len(result.Text)) > capability.Limits.MaxOutputBytes {
+		return fmt.Errorf("inference output exceeds the configured %d-byte limit", capability.Limits.MaxOutputBytes)
+	}
+	file, err := os.OpenFile(outputPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf("create output file: %w", err)
+	}
+	if _, err := io.WriteString(file, result.Text); err != nil {
+		file.Close()
+		os.Remove(outputPath)
+		return fmt.Errorf("write generated text: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		os.Remove(outputPath)
+		return fmt.Errorf("close output file: %w", err)
+	}
+	fmt.Fprintf(stdout, "Generated text: %s\nInference completed: capability=%s provider=%s model=%s duration=%s %s request_id=%s\n", outputPath, capability.Name, result.Provider, result.Model, duration.Round(time.Millisecond), inferenceCostLabel(result.EstimatedUSD), result.RequestID)
+	return nil
+}
+
 func loadInferenceRegistry() (inferenceRegistry, error) {
 	registryPath := strings.TrimSpace(os.Getenv("EVUEDIT_INFERENCE_REGISTRY"))
 	var data []byte
@@ -250,14 +337,23 @@ func validateInferenceCapability(capability inferenceCapability) error {
 	if strings.TrimSpace(capability.Name) == "" || strings.TrimSpace(capability.Description) == "" || capability.Task == "" || capability.Provider == "" {
 		return errors.New("name, description, task, and provider are required")
 	}
-	if capability.Provider != "fal-ai" {
+	if capability.Provider != "fal-ai" && capability.Provider != "huggingface" {
 		return fmt.Errorf("provider %q has no configured adapter", capability.Provider)
 	}
 	if !inferenceIDPattern.MatchString(capability.Model) || !strings.Contains(capability.Model, "/") {
 		return errors.New("model must be a Hugging Face model ID, not a URL or free-form endpoint")
 	}
-	if !inferenceIDPattern.MatchString(capability.ProviderModelID) || !strings.HasPrefix(capability.ProviderModelID, "fal-ai/") {
-		return errors.New("providerModelID must be a valid fal-ai route ID")
+	if capability.Task == "text-to-image" {
+		if capability.Provider != "fal-ai" || !inferenceIDPattern.MatchString(capability.ProviderModelID) || !strings.HasPrefix(capability.ProviderModelID, "fal-ai/") {
+			return errors.New("text-to-image capabilities require a valid fal-ai provider route")
+		}
+	} else if capability.Task == "text-generation" {
+		if capability.Provider != "huggingface" || capability.ProviderModelID != capability.Model || capability.Limits.PromptCharacters < 1 || capability.Limits.MaxTokens < 1 || capability.Limits.MaxOutputBytes < 1 || capability.Limits.TimeoutSeconds < 1 || capability.Limits.TimeoutSeconds > 600 || capability.Limits.RetryUnavailable < 0 || capability.Limits.RetryUnavailable > 2 {
+			return errors.New("text-generation capability requires Hugging Face chat completion settings and valid limits")
+		}
+		return nil
+	} else {
+		return fmt.Errorf("unsupported task %q", capability.Task)
 	}
 	for _, id := range []string{capability.Model, capability.ProviderModelID} {
 		for _, segment := range strings.Split(id, "/") {
@@ -267,7 +363,7 @@ func validateInferenceCapability(capability inferenceCapability) error {
 		}
 	}
 	limits := capability.Limits
-	if capability.Task != "text-to-image" || limits.PromptCharacters < 1 || limits.MinDimension < 1 || limits.MaxDimension < limits.MinDimension || limits.DimensionMultiple < 1 || limits.MaxPixels < 1 || limits.MaxOutputBytes < 1 || limits.TimeoutSeconds < 1 || limits.TimeoutSeconds > 600 || limits.RetryUnavailable < 0 || limits.RetryUnavailable > 2 {
+	if limits.PromptCharacters < 1 || limits.MinDimension < 1 || limits.MaxDimension < limits.MinDimension || limits.DimensionMultiple < 1 || limits.MaxPixels < 1 || limits.MaxOutputBytes < 1 || limits.TimeoutSeconds < 1 || limits.TimeoutSeconds > 600 || limits.RetryUnavailable < 0 || limits.RetryUnavailable > 2 {
 		return errors.New("unsupported task or invalid limits")
 	}
 	return nil
@@ -291,9 +387,31 @@ func inferenceCapabilityEnabled(name string) (bool, error) {
 	return exists && capability.Enabled && strings.TrimSpace(os.Getenv("HF_TOKEN")) != "", nil
 }
 
+func anyInferenceCapabilityEnabled() (bool, error) {
+	registry, err := loadInferenceRegistry()
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(os.Getenv("HF_TOKEN")) == "" {
+		return false, nil
+	}
+	for _, capability := range registry.Capabilities {
+		if capability.Enabled {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func validateInferenceRequest(capability inferenceCapability, request inferenceRequest) error {
 	if strings.TrimSpace(request.Prompt) == "" || len([]rune(request.Prompt)) > capability.Limits.PromptCharacters {
 		return fmt.Errorf("prompt must be non-empty and at most %d characters", capability.Limits.PromptCharacters)
+	}
+	if capability.Task == "text-generation" {
+		if request.Width < 1 || request.Width > capability.Limits.MaxTokens {
+			return fmt.Errorf("max_tokens must be between 1 and %d", capability.Limits.MaxTokens)
+		}
+		return nil
 	}
 	for label, dimension := range map[string]int{"width": request.Width, "height": request.Height} {
 		if dimension < capability.Limits.MinDimension || dimension > capability.Limits.MaxDimension || dimension%capability.Limits.DimensionMultiple != 0 {
@@ -376,6 +494,14 @@ func verifyHuggingFaceProviderMappingAt(parent context.Context, capability infer
 	if err := json.Unmarshal(data, &metadata); err != nil {
 		return fmt.Errorf("parse Hugging Face model metadata: %w", err)
 	}
+	if capability.Provider == "huggingface" {
+		for _, candidate := range metadata.InferenceProviderMapping {
+			if candidate.Status == "live" {
+				return nil
+			}
+		}
+		return fmt.Errorf("model %q has no live Hugging Face inference provider", capability.Model)
+	}
 	mapping, exists := metadata.InferenceProviderMapping[capability.Provider]
 	if !exists {
 		return fmt.Errorf("model %q is not currently listed for provider %q", capability.Model, capability.Provider)
@@ -390,6 +516,9 @@ func verifyHuggingFaceProviderMappingAt(parent context.Context, capability infer
 }
 
 func (provider huggingFaceInferenceProvider) Generate(parent context.Context, capability inferenceCapability, request inferenceRequest) (inferenceResult, error) {
+	if capability.Task == "text-generation" {
+		return provider.generateText(parent, capability, inferenceTextRequest{Prompt: request.Prompt, MaxTokens: request.Width})
+	}
 	if provider.client == nil {
 		provider.client = http.DefaultClient
 	}
@@ -468,6 +597,71 @@ func (provider huggingFaceInferenceProvider) Generate(parent context.Context, ca
 		return inferenceResult{}, fmt.Errorf("provider image exceeds the configured %d-byte limit", capability.Limits.MaxOutputBytes)
 	}
 	return inferenceResult{Image: imageData, ContentType: contentType, Provider: capability.Provider, Model: capability.Model, Duration: time.Since(started), RequestID: response.Header.Get("x-request-id"), EstimatedUSD: capability.EstimatedCost}, nil
+}
+
+func (provider huggingFaceInferenceProvider) generateText(parent context.Context, capability inferenceCapability, request inferenceTextRequest) (inferenceResult, error) {
+	if provider.client == nil {
+		provider.client = http.DefaultClient
+	}
+	requestBody, err := json.Marshal(map[string]any{
+		"model":      capability.Model,
+		"messages":   []map[string]string{{"role": "user", "content": request.Prompt}},
+		"max_tokens": request.MaxTokens,
+	})
+	if err != nil {
+		return inferenceResult{}, fmt.Errorf("encode chat completion request: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Duration(capability.Limits.TimeoutSeconds)*time.Second)
+	defer cancel()
+	endpoint := strings.TrimRight(provider.routerURL, "/") + "/v1/chat/completions"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(requestBody))
+	if err != nil {
+		return inferenceResult{}, fmt.Errorf("create Hugging Face chat completion request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(os.Getenv("HF_TOKEN")))
+	req.Header.Set("Content-Type", "application/json")
+	started := time.Now()
+	response, err := provider.client.Do(req)
+	if err != nil {
+		return inferenceResult{}, fmt.Errorf("call Hugging Face chat completion: %w", err)
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(response.Body, capability.Limits.MaxOutputBytes+(64<<10)))
+	if err != nil {
+		return inferenceResult{}, fmt.Errorf("read Hugging Face chat completion: %w", err)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		message := strings.TrimSpace(string(data))
+		if len(message) > 2048 {
+			message = message[:2048]
+		}
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			return inferenceResult{}, fmt.Errorf("Hugging Face returned %s; check HF_TOKEN, Inference Providers permissions, and model access: %s", response.Status, message)
+		}
+		return inferenceResult{}, fmt.Errorf("Hugging Face chat completion returned %s: %s", response.Status, message)
+	}
+	var completion struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int64 `json:"prompt_tokens"`
+			CompletionTokens int64 `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(data, &completion); err != nil {
+		return inferenceResult{}, fmt.Errorf("parse Hugging Face chat completion: %w", err)
+	}
+	if len(completion.Choices) == 0 || strings.TrimSpace(completion.Choices[0].Message.Content) == "" {
+		return inferenceResult{}, errors.New("Hugging Face chat completion returned no text")
+	}
+	text := completion.Choices[0].Message.Content
+	if int64(len(text)) > capability.Limits.MaxOutputBytes {
+		return inferenceResult{}, fmt.Errorf("generated text exceeds the configured %d-byte limit", capability.Limits.MaxOutputBytes)
+	}
+	return inferenceResult{Text: text, Provider: capability.Provider, Model: capability.Model, Duration: time.Since(started), RequestID: response.Header.Get("x-request-id"), EstimatedUSD: capability.EstimatedCost, InputTokens: completion.Usage.PromptTokens, OutputTokens: completion.Usage.CompletionTokens}, nil
 }
 
 func extractProviderImage(data []byte, maxBytes int64) ([]byte, error) {
@@ -564,8 +758,9 @@ func safeInferenceFilename(name string) bool {
 }
 
 func printInferenceHelp(w io.Writer) {
-	fmt.Fprintln(w, "Generate an image through an enabled inference capability.")
-	fmt.Fprintln(w, "Usage: evuedit --module evuinference --prompt <description> [--width 1024] [--height 1024] [--output generated-image.png]")
+	fmt.Fprintln(w, "Run an enabled image or text-generation inference capability.")
+	fmt.Fprintln(w, "Usage: evuedit --module evuinference --prompt <description> [--capability generate_image|generate_text] [image or text settings]")
+	fmt.Fprintln(w, "       evuedit --module evuinference --capability generate_text --prompt <text> [--max-tokens 8192] [--output generated-text.txt]")
 	fmt.Fprintln(w, "       evuedit --module evuinference --check")
-	fmt.Fprintln(w, "The provider and model are selected by the server-side inference registry. Output is written to ~/evueditout.")
+	fmt.Fprintln(w, "The provider and model are selected by the server-side inference registry. Outputs are written to ~/evueditout.")
 }

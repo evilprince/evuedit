@@ -8,7 +8,7 @@ Workflows contain 2–5 sequential steps from this allowlist:
 
 - Image agent: `evubgrm` removes backgrounds, `evufilters` applies a filter or resizes/converts, and `evuthumb` creates a template-based thumbnail.
 - Video agent: `evumotion` creates an animated MP4 from an image, and `preset` applies a video color preset to an MP4.
-- Inference agent: `evuinference` exposes enabled capabilities such as `generate_image`; the planner receives capability descriptions and input/setting limits, while provider/model IDs and credentials remain server-side.
+- Inference agent: `evuinference` exposes enabled capabilities such as `generate_image` and `generate_text`; the planner receives capability descriptions and input/setting limits, while provider/model IDs and credentials remain server-side.
 
 The first step consumes the uploaded `file`. Each later step consumes the previous step's output. The server checks media compatibility: image modules and `evumotion` accept images; `preset` accepts video. For example, `evubgrm → evumotion → preset` is valid, while an image step after video output is rejected.
 

@@ -3,3 +3,7 @@
 node_modules/
 /evuedit
 /evueditout/
+packages/python-client/build/
+packages/python-client/dist/
+packages/python-client/src/*.egg-info/
+packages/python-client/src/evuedit_client/__pycache__/

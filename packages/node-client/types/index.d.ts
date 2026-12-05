@@ -45,6 +45,7 @@ export interface HuggingFaceTokenStats {
   inputTokens: number;
   outputTokens: number;
   imageInferenceRequests: number;
+  textGenerationRequests: number;
 }
 
 export interface TokenUsageStats {

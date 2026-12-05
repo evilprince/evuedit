@@ -2,7 +2,7 @@
 
 `evuinference` is the separate inference agent. It advertises named, enabled capabilities from the server registry, including each capability's task, inputs, settings, limits, and license notes. OpenAI may select inference alongside the image or video agent when a request needs both kinds of work. The selected tools receive only capability arguments; provider names, model IDs, provider routes, endpoints, and credentials stay server-side.
 
-## First capability: generate_image
+## Image generation: `generate_image`
 
 The first capability generates one PNG from a text prompt. Its defaults are in [`inference_capabilities.json`](../../inference_capabilities.json): provider `fal-ai`, model `black-forest-labs/FLUX.1-schnell`, and route `fal-ai/flux/schnell`. The Hugging Face model page currently lists fal.ai as a provider and declares the model's license as Apache-2.0. The page also requires users to agree to share Hugging Face account information before using the gated model page. Check access and model/provider availability before deploying.
 
@@ -18,19 +18,39 @@ evuedit --module evuinference \
 
 Output is written to `~/evueditout`. On the server, submit a job with `module: "evuinference"`, no file upload, and `options` containing `prompt`, `width`, `height`, and `output`. The existing job API reports queued/running/succeeded/failed/canceled status, streams progress logs, returns a result file, and uploads generated images to Bunny when CDN credentials are configured.
 
+## Long text generation: `generate_text`
+
+The long-text capability sends a chat-completion request to Hugging Face's OpenAI-compatible Inference Providers endpoint, using the model configured in [`inference_capabilities.json`](../../inference_capabilities.json). The default model is `Qwen/Qwen2.5-72B-Instruct`. The model and provider route are server-controlled. It accepts up to 32,000 prompt characters, limits generated output to 8,192 tokens, and writes the response as a `.txt` job result.
+
+Use the inference agent to plan a text-generation request, or submit it directly:
+
+```js
+const job = await client.submitJob({
+  module: 'evuinference',
+  options: {
+    capability: 'generate_text',
+    prompt: 'Write a detailed guide to planning a small urban garden.',
+    max_tokens: 6000,
+    output: 'urban-garden-guide.txt'
+  }
+});
+```
+
+`max_tokens` must be between 1 and 8,192. The result is a text file in the job ZIP; text output is not uploaded to the image CDN.
+
 ## Server configuration
 
 Set `HF_TOKEN` in the server's secret environment. The capability is hidden from `/v1/capabilities` and excluded from the inference agent's tool list when the token is missing or the capability is disabled. Never place the token in the registry, request, or tool schema.
 
 The embedded registry is the default. To change provider/model settings without rebuilding, write a validated registry JSON file into the deployment and set `EVUEDIT_INFERENCE_REGISTRY` to its server-side path. Keep `provider`, `model`, and provider-specific route IDs in that trusted configuration. The Hugging Face adapter currently supports the `fal-ai` provider; new providers need a server-side adapter. No arbitrary endpoint override is accepted.
 
-Run `evuedit --module evuinference --check` during deployment setup to query current Hugging Face model metadata and confirm that the model has a live provider mapping matching the configured route. This performs no generation request. The mapping is checked again by the Hugging Face Hub before deploying a changed model/provider pair.
+Run `evuedit --module evuinference --check` during deployment setup to query current Hugging Face model metadata and confirm that an image capability has the configured live provider mapping, or that a text capability has at least one live inference provider. This performs no generation request. Availability is checked again by the Hugging Face Hub before deploying a changed model/provider pair.
 
-The `generate_image` tool name and argument schema stay stable while the registry changes model configuration. The model page is gated and provider availability can change; administrators should verify model access and service availability when deploying a changed registry. HF Inference Providers usage is billed at the provider rate through the Hugging Face account; this first adapter does not receive a reliable per-request charge amount, so job logs show `cost=not-reported` unless an `estimatedCostUSD` value is supplied in the registry.
+Tool names and argument schemas (`generate_image`, `generate_text`) stay stable while the registry changes model configuration. Model access and provider availability can change; administrators should verify them when deploying a changed registry. HF Inference Providers usage is billed at the provider rate through the Hugging Face account; the adapters do not currently receive a reliable per-request charge amount, so job logs show `cost=not-reported` unless an `estimatedCostUSD` value is supplied in the registry.
 
 ## Limits and tracking
 
-The default registry caps prompts at 4,000 characters, dimensions at 256–1024 pixels in multiples of 64, total output dimensions at 1,048,576 pixels, and generated files at 20 MiB. Calls have a 120-second timeout and retry once only when the provider reports temporary unavailability. Requests are cancellation-aware. Returned images must decode successfully and are saved as PNG.
+The default registry caps image prompts at 4,000 characters, dimensions at 256–1024 pixels in multiples of 64, total output dimensions at 1,048,576 pixels, and generated files at 20 MiB. Image calls have a 120-second timeout and retry once only when the provider reports temporary unavailability. Text prompts are capped at 32,000 characters, generated text at 8,192 tokens and 1 MiB, with a 300-second timeout. Requests are cancellation-aware. Returned images must decode successfully and are saved as PNG.
 
 The server permits up to 20 inference jobs per authenticated client per UTC day by default. Change this with `evuedit serve --inference-daily-limit <count>`. Daily usage is stored in `<data-dir>/inference-usage.json` with restricted file permissions and survives server restarts. Each inference job logs capability, provider/model, duration, request ID when available, and reported or unavailable cost information to job progress events.
 

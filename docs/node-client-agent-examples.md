@@ -27,7 +27,7 @@ The client converts the server URL for the WebSocket planner endpoint. The scrip
 | Automatic routing | No `agent` field | Thumbnail creation should select image |
 | Image only | `agent: 'image'` | Background removal |
 | Video only | `agent: 'video'` | Animated video and color preset |
-| Inference only | `agent: 'inference'` | Text-to-image generation |
+| Inference only | `agent: 'inference'` | Text-to-image and long-form text generation |
 | Image plus inference | `agents: ['image', 'inference']` | Generate an image, then request image preparation tools |
 | Image plus video | `agents: 'image,video'` | Plan compatible sequential image/video steps |
 

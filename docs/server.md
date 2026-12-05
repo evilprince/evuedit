@@ -34,11 +34,11 @@ All `/v1` routes require `Authorization: Bearer <token>`. Normal API routes acce
 | DELETE | `/v1/jobs/{id}` | Cancel queued or running work |
 | GET | `/v1/agent` | WebSocket planner request; optional `session` value keeps a short server-side `evuai` conversation |
 
-The multipart job request has a `module` field, an `options` JSON object, and uploaded file fields. The primary input must use the `file` field for modules that require an asset; the `evuinference` text-to-image capability takes no input file. Additional accepted upload fields depend on the module (`compare_file`, `logo`, `foreground`, `headlines_file`, or `profile_lut`). File paths in `options` are rejected; the server uses private job workspaces and generated output names. Folder batch submission is not included yet.
+The multipart job request has a `module` field, an `options` JSON object, and uploaded file fields. The primary input must use the `file` field for modules that require an asset; both `evuinference` image and text generation capabilities take no input file. Additional accepted upload fields depend on the module (`compare_file`, `logo`, `foreground`, `headlines_file`, or `profile_lut`). File paths in `options` are rejected; the server uses private job workspaces and generated output names. Folder batch submission is not included yet.
 
 For sequential image/video transformations, submit `module=workflow`, one uploaded `file`, and `options={"steps":[...]}`. A workflow contains two to five steps across the image and video agents; each step consumes the original upload or the previous step's output and declares its agent. See the [multi-agent workflow guide](modules/workflows.md) for planner and Node client examples, validation rules, and current limitations.
 
-`GET /v1/stats` requires the server admin token configured with `EVUEDIT_SERVER_TOKEN`; issued client tokens receive `403`. It returns stats recorded for the admin token itself. The admin can inspect an issued client's stats with `/v1/admin/tokens/{id}/stats`. Stats reset when the server restarts and are not written to disk. The response includes logical agent queries, OpenAI queries and API requests, input/output token counts reported by each API, Hugging Face fallback queries, and Hugging Face image inference requests. Image inference does not report text token usage. Counts cover planner requests made through this server's `/v1/agent` WebSocket and image inference jobs submitted to it; standalone CLI calls are not included.
+`GET /v1/stats` requires the server admin token configured with `EVUEDIT_SERVER_TOKEN`; issued client tokens receive `403`. It returns stats recorded for the admin token itself. The admin can inspect an issued client's stats with `/v1/admin/tokens/{id}/stats`. Stats reset when the server restarts and are not written to disk. The response includes logical agent queries, OpenAI queries and API requests, input/output token counts reported by each API, Hugging Face fallback queries, and Hugging Face image inference and text generation request counts. Hugging Face input/output token totals include reported counts from text generation and the conversational fallback; image inference does not report text token usage. Counts cover planner requests made through this server's `/v1/agent` WebSocket and inference jobs submitted to it; standalone CLI calls are not included.
 
 ```sh
 curl http://127.0.0.1:8080/v1/stats \
@@ -160,6 +160,22 @@ The manifest starts one replica with a PVC, readiness/liveness probes, resource 
 ## Node.js package
 
 The package source is in [`packages/node-client`](../packages/node-client/README.md). It supports Node.js 20+, streaming file uploads, Promise and callback forms, polling, cancellation, result downloads, and reconnecting WebSocket event streams.
+
+## Python package
+
+The synchronous Python client is in [`packages/python-client`](../packages/python-client/README.md). Install it from a repository checkout with `python -m pip install -e ./packages/python-client`. It provides matching job, workflow, planner, suggestion, stats, token management, and reconnecting WebSocket event-stream methods.
+
+```python
+import os
+from evuedit_client import EvueditClient
+
+with EvueditClient(
+    os.environ["EVUEDIT_SERVER_URL"],
+    token=os.environ["EVUEDIT_CLIENT_TOKEN"],
+) as client:
+    plan = client.plan("Create an Instagram thumbnail for my coffee brand")
+    print(plan["output"])
+```
 
 ```js
 import { EvueditClient } from '@evaevilp/evuedit-client';

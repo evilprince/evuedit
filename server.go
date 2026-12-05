@@ -359,6 +359,7 @@ type huggingFaceTokenStats struct {
 	InputTokens            int64 `json:"inputTokens"`
 	OutputTokens           int64 `json:"outputTokens"`
 	ImageInferenceRequests int64 `json:"imageInferenceRequests"`
+	TextGenerationRequests int64 `json:"textGenerationRequests"`
 }
 
 type tokenUsageStats struct {
@@ -589,7 +590,7 @@ func (s *jobService) capabilities(w http.ResponseWriter) {
 	capabilities := make([]moduleCapability, 0, len(plannerModules))
 	for _, module := range plannerModules {
 		if module.Name == "evuinference" {
-			enabled, err := inferenceCapabilityEnabled("generate_image")
+			enabled, err := anyInferenceCapabilityEnabled()
 			if err != nil {
 				writeAPIError(w, http.StatusInternalServerError, "capabilities_error", err.Error())
 				return
@@ -921,7 +922,13 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 	if isWorkflow {
 		workflow, err = s.prepareWorkflow(json.RawMessage(optionsJSON), uploads["file"], id)
 	} else {
-		toolArgs, err = buildJobArgs(module, options, uploads, s.modules[module], s.outputDir, id)
+		definition := s.modules[module]
+		if module == "evuinference" {
+			definition, err = inferenceJobDefinition(options)
+		}
+		if err == nil {
+			toolArgs, err = buildJobArgs(module, options, uploads, definition, s.outputDir, id)
+		}
 	}
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_options", err.Error())
@@ -1145,6 +1152,13 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 				ext = ".png"
 			} else if module == "evuinference" {
 				ext = ".png"
+				if raw := options["capability"]; len(raw) > 0 {
+					var capability string
+					_ = json.Unmarshal(raw, &capability)
+					if capability == "generate_text" {
+						ext = ".txt"
+					}
+				}
 			}
 			if ext == "" {
 				ext = ".jpg"
@@ -1198,6 +1212,25 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 		}
 	}
 	return args, nil
+}
+
+func inferenceJobDefinition(options map[string]json.RawMessage) (plannerTool, error) {
+	capability := "generate_image"
+	if raw := options["capability"]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &capability); err != nil || strings.TrimSpace(capability) == "" {
+			return plannerTool{}, errors.New("inference capability must be a string")
+		}
+	}
+	definitions, err := loadPlannerTools("evuinference")
+	if err != nil {
+		return plannerTool{}, err
+	}
+	for _, definition := range definitions {
+		if definition.Name == capability {
+			return definition, nil
+		}
+	}
+	return plannerTool{}, fmt.Errorf("inference capability %q is disabled or unavailable", capability)
 }
 
 func isUploadOption(name string) bool {
@@ -1412,10 +1445,17 @@ func (s *jobService) runJob(job *serverJob) {
 		}
 		jobContext := job.ctx
 		if job.module == "evuinference" {
-			jobContext = context.WithValue(jobContext, inferenceUsageHookKey{}, func() {
+			jobContext = context.WithValue(jobContext, inferenceUsageHookKey{}, func(task string, inputTokens, outputTokens int64) {
 				s.statsMu.Lock()
 				defer s.statsMu.Unlock()
-				s.statsForPrincipalLocked(job.ownerTokenID).HuggingFace.ImageInferenceRequests++
+				stats := &s.statsForPrincipalLocked(job.ownerTokenID).HuggingFace
+				if task == "text-generation" {
+					stats.TextGenerationRequests++
+					stats.InputTokens += inputTokens
+					stats.OutputTokens += outputTokens
+				} else {
+					stats.ImageInferenceRequests++
+				}
 			})
 		}
 		err = contextTool.RunContext(jobContext, args, stdout, stderr)
