@@ -14,6 +14,8 @@ import uuid
 import requests
 import websocket
 
+from .document_extraction import PageInput, ProgressCallback, extract_structured_pages as _extract_structured_pages
+
 
 JsonObject = Dict[str, Any]
 FileValue = Union[str, os.PathLike, bytes, bytearray, Mapping[str, Any], Sequence[Any]]
@@ -247,6 +249,39 @@ class EvueditClient:
         if isinstance(message.get("steps"), list):
             result["steps"] = message["steps"]
         return result
+
+    def extract_structured_pages(
+        self,
+        pages: Sequence[PageInput],
+        schema: Mapping[str, Any],
+        *,
+        max_tokens: int = 8000,
+        chunk_char_target: int = 18000,
+        overlap_chars: int = 500,
+        prompt_char_limit: int = 32000,
+        job_timeout: float = 900.0,
+        poll_interval: float = 1.0,
+        checkpoint_dir: Optional[Union[str, os.PathLike]] = None,
+        on_progress: Optional[ProgressCallback] = None,
+    ) -> JsonObject:
+        """Extract schema-bound data from page text using one inference job per chunk.
+
+        The complete schema is sent with each chunk. PDF text extraction and OCR
+        remain the caller's responsibility; page numbers are retained in evidence.
+        """
+        return _extract_structured_pages(
+            self,
+            pages,
+            schema,
+            max_tokens=max_tokens,
+            chunk_char_target=chunk_char_target,
+            overlap_chars=overlap_chars,
+            prompt_char_limit=prompt_char_limit,
+            job_timeout=job_timeout,
+            poll_interval=poll_interval,
+            checkpoint_dir=checkpoint_dir,
+            on_progress=on_progress,
+        )
 
     def suggest_tools(self, query: str, agent_description: str,
                       tools: Sequence[Mapping[str, Any]], *, timeout: float = 180.0) -> JsonObject:

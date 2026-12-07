@@ -104,6 +104,39 @@ print(suggestion["suggestions"])
 
 The server needs `OPENAI_API_KEY`. Keep provider credentials on the server.
 
+## Extract structured data from long documents
+
+After your PDF/OCR layer has extracted text by page, `extract_structured_pages()` sends the complete JSON Schema with every chunk, preserves page citations, and combines the partial results. It sizes each chunk after accounting for the schema and instructions, so the full prompt stays under the server's character limit. Each chunk runs as a separate `evuinference` job.
+
+```python
+schema = {
+    "type": "object",
+    "properties": {
+        "case_number": {"type": ["string", "null"]},
+        "date": {"type": ["string", "null"]},
+        "parties": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["case_number", "date", "parties"],
+    "additionalProperties": False,
+}
+
+result = client.extract_structured_pages(
+    [{"page": page_number, "text": page_text}
+     for page_number, page_text in enumerate(extracted_pages, start=1)],
+    schema,
+    max_tokens=8000,
+    checkpoint_dir="./private-extraction-checkpoints/document-123",
+    on_progress=lambda event: print(event),
+)
+
+print(result["data"])
+print(result["evidence"])
+if result["needsReview"]:
+    print("Conflicting values need review:", result["conflicts"])
+```
+
+Each chunk response must be JSON with `data` and `evidence`; evidence items contain a JSON Pointer path, page number, and source quote. The client merges non-null values, deduplicates arrays, records conflicting scalar values, and flags them with `needsReview`; on conflict, the first value remains in `data` for review. Validate the final `data` against your application schema before storing it. Checkpoint files contain extracted information, so keep the checkpoint directory private. The method waits synchronously; call it from a background worker/task in an HTTP application so a long document does not hold a request open. Each chunk consumes one inference job from the client token's daily allowance. The `job_timeout` option only controls how long the client polls; it does not extend the model timeout. The default text-generation timeout is 300 seconds; configure `timeoutSeconds` up to 600 in the server's inference registry when the provider needs more time.
+
 ## Submit a job and wait for the result
 
 ```python
@@ -172,7 +205,7 @@ Client tokens default to 100 inference jobs per UTC day and can be configured fr
 
 ## API summary
 
-- `health()`, `capabilities()`, `plan(...)`, `suggest_tools(...)`
+- `health()`, `capabilities()`, `plan(...)`, `suggest_tools(...)`, `extract_structured_pages(...)`
 - `submit_job(...)`, `submit_workflow(...)`
 - `job.refresh()`, `job.wait(...)`, `job.watch(...)`, `job.cancel()`, `job.download_result(...)`
 - `stats()`, `token_stats(...)`, `create_token(...)`, `set_token_inference_limit(...)`, `list_tokens()`, `revoke_token(...)` (admin token required)
