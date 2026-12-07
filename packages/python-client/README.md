@@ -6,6 +6,15 @@ Created by **evaevilp** ( [shubham.iit17@gmail.com](mailto:shubham.iit17@gmail.c
 
 Requires Python 3.9 or later.
 
+## Run tests
+
+Install the package dependencies, then run the admin-token delegation and client validation tests:
+
+```sh
+python3 -m pip install -e ./packages/python-client
+python3 -m unittest discover -s packages/python-client/tests -v
+```
+
 ## Install from this repository
 
 ```sh

@@ -64,22 +64,40 @@ test('plan connects with bearer auth and sends the caller session', async (t) =>
   assert.equal(result.output, 'Suggested module: evuthumb');
 });
 
-test('admin plan can pass a user token for server-side usage attribution', async (t) => {
+test('admin creates a client token and delegates a planner request to it', async (t) => {
   let received;
   const requested = new Promise((resolve) => { received = resolve; });
-  const fixture = await startSocketFixture((socket) => {
+  let tokenRequest;
+  const fixture = await startSocketFixture((socket, request) => {
     socket.once('message', (raw) => {
       const message = JSON.parse(raw.toString());
-      received(message);
+      received({ message, authorization: request.headers.authorization });
       socket.send(JSON.stringify({ type: 'plan.result', requestId: message.requestId, output: 'ok' }));
     });
   });
   t.after(fixture.close);
-  const admin = new EvueditClient({ baseURL: fixture.client.baseURL, adminToken: 'test-token' });
+  const admin = new EvueditClient({
+    baseURL: fixture.client.baseURL,
+    adminToken: 'test-token',
+    fetchImpl: async (url, options) => {
+      tokenRequest = { url: String(url), ...options };
+      return new Response(JSON.stringify({ id: 'customer-1', token: 'evu-created-user-token' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  });
 
-  await admin.plan({ query: 'create a thumbnail', userToken: 'evu-customer-token' });
-  const message = await requested;
-  assert.equal(message.userToken, 'evu-customer-token');
+  const issued = await admin.createToken({ name: 'customer-1', expiresIn: 3600 });
+  assert.equal(tokenRequest.url.endsWith('/v1/admin/tokens'), true);
+  assert.equal(tokenRequest.method, 'POST');
+  assert.equal(tokenRequest.headers.Authorization, 'Bearer test-token');
+  assert.deepEqual(JSON.parse(tokenRequest.body), { name: 'customer-1', expiresIn: 3600 });
+
+  await admin.plan({ query: 'create a thumbnail', userToken: issued.token });
+  const { message, authorization } = await requested;
+  assert.equal(authorization, 'Bearer test-token');
+  assert.equal(message.userToken, issued.token);
 });
 
 test('client-token plan cannot request delegated user attribution', async () => {
