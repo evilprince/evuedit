@@ -3,7 +3,8 @@ set -eu
 
 model=birefnet-general
 background=0
-usage='Usage: scripts/install-evubgrm.sh [--model birefnet-general|birefnet-general-lite|u2net|u2netp] [--background]'
+runtime_only=0
+usage='Usage: scripts/install-evubgrm.sh [--model birefnet-general|birefnet-general-lite|u2net|u2netp] [--background|--runtime-only]'
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 		--model)
@@ -12,6 +13,7 @@ while [ "$#" -gt 0 ]; do
 			shift 2
 			;;
 		--background) background=1; shift ;;
+		--runtime-only) runtime_only=1; shift ;;
 		*) printf '%s\n' "$usage" >&2; exit 2 ;;
 	esac
 done
@@ -44,7 +46,9 @@ fi
 "$venv_dir/bin/python" -m pip install 'rembg[cpu,cli]'
 
 printf 'Installed rembg runtime at %s\n' "$venv_dir"
-if [ "$background" -eq 1 ]; then
+if [ "$runtime_only" -eq 1 ]; then
+	printf '%s\n' 'Skipping model download; provide a model cache at runtime.'
+elif [ "$background" -eq 1 ]; then
 	state_dir=$(dirname "$model_dir")
 	mkdir -p "$state_dir"
 	status_file="$state_dir/rembg-$model-download.status"

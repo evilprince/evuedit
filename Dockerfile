@@ -20,10 +20,11 @@ COPY --from=build /out/evuedit /usr/local/bin/evuedit
 COPY third_party/BiRefNet-LICENSE.txt /usr/share/doc/evuedit/BiRefNet-LICENSE.txt
 COPY scripts/install-evubgrm.sh /tmp/install-evubgrm.sh
 ENV EVU_REMBG_PATH=/opt/evuedit/rembg-venv/bin/rembg \
-	EVU_REMBG_HOME=/opt/evuedit/rembg-models
+	EVU_REMBG_HOME=/data/.local/share/evuedit/rembg-models
 RUN EVU_REMBG_VENV=/opt/evuedit/rembg-venv \
-	EVU_REMBG_HOME=/opt/evuedit/rembg-models \
-	sh /tmp/install-evubgrm.sh --model birefnet-general \
+	EVU_REMBG_HOME=/data/.local/share/evuedit/rembg-models \
+	sh /tmp/install-evubgrm.sh --runtime-only \
+	&& chown -R 10001:10001 /data \
 	&& rm -f /tmp/install-evubgrm.sh
 
 ENV HOME=/data

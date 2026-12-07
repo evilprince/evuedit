@@ -137,10 +137,13 @@ docker run --rm \
   -e EVUEDIT_SERVER_TOKEN="$EVUEDIT_SERVER_TOKEN" \
   -p 127.0.0.1:8080:8080 \
   -v evuedit-data:/data \
+  -v /opt/evuedit/rembg-models:/data/.local/share/evuedit/rembg-models:ro \
   evuedit-server:0.1.0
 ```
 
-The image includes FFmpeg, ImageMagick, Python/rembg, and the BiRefNet general model used by `evubgrm`. The roughly 1 GB model is downloaded during image build, so the image is substantially larger and builds require access to PyPI and the model host. It runs as a non-root user and stores job files under `/data`.
+The image includes FFmpeg, ImageMagick, and the Python/rembg runtime, but does not bundle the roughly 1 GB BiRefNet model. Download the model once on the Docker host, then bind-mount its cache read-only into the container. The example assumes a host cache at `/opt/evuedit/rembg-models`; the container uses `/data/.local/share/evuedit/rembg-models`. Ensure the model files are readable by the container's UID 10001. The image runs as a non-root user and stores job files under `/data`.
+
+Download the host cache once with `REMBG_HOME=/opt/evuedit/rembg-models /opt/evuedit/rembg-venv/bin/rembg d birefnet-general`. The server image build installs the runtime with `--runtime-only`, so rebuilding the image does not download the model again. Keep the host cache in place when replacing the container.
 
 ## Kubernetes
 
@@ -158,7 +161,7 @@ Make the image available to the cluster, then apply the manifest:
 kubectl apply -f deploy/kubernetes.yaml
 ```
 
-The manifest starts one replica with a PVC, readiness/liveness probes, resource bounds, a non-root security context, and an internal `ClusterIP` Service. Add your cluster’s Gateway or ingress configuration separately when outside-cluster clients need access, and terminate TLS at that boundary. The Node.js client can use `http://evuedit-server:8080` from a pod in the same namespace.
+The manifest starts one replica with a PVC, readiness/liveness probes, resource bounds, a non-root security context, and an internal `ClusterIP` Service. The model cache path is under `/data`, so it persists on that PVC across pod restarts. Add your cluster’s Gateway or ingress configuration separately when outside-cluster clients need access, and terminate TLS at that boundary. The Node.js client can use `http://evuedit-server:8080` from a pod in the same namespace.
 
 ## Node.js package
 
