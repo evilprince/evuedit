@@ -53,7 +53,7 @@ func TestModulesForPlannerAgentsCombinesAndDeduplicatesAgents(t *testing.T) {
 	for _, module := range gotModules {
 		got = append(got, module.Name)
 	}
-	want := []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads", "evuinference"}
+	want := []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("modulesForPlannerAgents() = %#v, want %#v", got, want)
 	}
