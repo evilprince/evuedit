@@ -2,7 +2,7 @@
   {
     "type": "function",
     "name": "run_google_ads_assets",
-    "description": "Build a CLI command for generating all configured image sizes for a Google Ads campaign type. The source file generates image assets; optional logo input generates logo asset sizes. Outputs are named <source-stem>_<size>_<adtype>.jpg. The CLI requires ImageMagick.",
+    "description": "Build a CLI command for generating all configured image sizes for a Google Ads campaign type. The source file generates image assets; optional logo input generates logo asset sizes. Outputs are named <source-stem>_<size>_<adtype>.jpg. By default, fit the full source inside each required size and pad the extra space with a blurred source background. Use crop only when the user requests cropping. The CLI requires ImageMagick.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -41,6 +41,25 @@
             "null"
           ],
           "description": "Optional output directory; null uses ~/evueditout."
+        },
+        "fit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Image fitting mode. Defaults to pad so the complete source remains visible; use crop only if requested.",
+          "enum": [
+            "pad",
+            "crop",
+            null
+          ]
+        },
+        "padding": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Background for unused canvas area in pad mode: blur (default), auto (average source-edge color), or a solid #RRGGBB color."
         }
       },
       "required": [
@@ -48,7 +67,9 @@
         "adtype",
         "file",
         "logo",
-        "output_dir"
+        "output_dir",
+        "fit",
+        "padding"
       ],
       "additionalProperties": false
     },

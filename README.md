@@ -93,7 +93,7 @@ Create YouTube, Instagram, and Facebook placement covers from a JSON layout temp
 
 ## Google Ads image assets
 
-Generate campaign image variants with `evuedit --module evuads --platform google --adtype performance_max --file ./product.jpg`. Files are named from the input stem, size, and ad type, such as `product_landscape_performance_max.jpg`, and written under `~/evueditout`. Add `--logo ./logo.png` to generate the campaign's logo asset sizes. See the [Google Ads module guide](docs/modules/evuads.md) for supported ad types and catalog behavior.
+Generate campaign image variants with `evuedit --module evuads --platform google --adtype performance_max --file ./product.jpg`. By default, each exact-size output keeps the full source image and fills unused space with a blurred source background. Choose `--padding auto` to sample and average the source's edge colors, `--padding '#f2ede7'` for a solid color, or `--fit crop` to center-crop. Files are named from the input stem, size, and ad type, such as `product_landscape_performance_max.jpg`, and written under `~/evueditout`. Add `--logo ./logo.png` to generate the campaign's logo asset sizes. See the [Google Ads module guide](docs/modules/evuads.md) for supported ad types and catalog behavior.
 
 ## Errors
 
