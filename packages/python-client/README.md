@@ -48,6 +48,24 @@ print(plan.get("steps", []))
 
 Use `agent="image"` for one agent or `agents=["image", "inference"]` for several. Omit both to let OpenAI choose.
 
+### Attribute a planner request to a client token
+
+A trusted backend can use its admin-configured client to submit a plan on behalf of a user:
+
+```python
+admin = EvueditClient(
+    base_url=os.environ["EVUEDIT_SERVER_URL"],
+    admin_token=os.environ["EVUEDIT_SERVER_TOKEN"],
+)
+plan = admin.plan(
+    "Create an image for my coffee launch",
+    user_token=customer_token,
+    session="campaign-42",
+)
+```
+
+The server accepts `user_token` only over an admin-authenticated connection, validates that it is an active client token, attributes planner usage and session history to that client, and never forwards the token to OpenAI. Send it only from your trusted backend over HTTPS/WSS. Planner calls produce suggestions and do not consume the inference job allowance.
+
 ## Suggest caller-defined tools
 
 `suggest_tools()` sends only the provided query, description, and function schemas. It returns suggestions as data; it does not execute them, add Evuedit tools, use session history, or fall back to another provider.
@@ -136,16 +154,17 @@ admin = EvueditClient(
     base_url=os.environ["EVUEDIT_SERVER_URL"],
     admin_token=os.environ["EVUEDIT_SERVER_TOKEN"],
 )
-token = admin.create_token("customer-123", expires_in=86400)
+token = admin.create_token("customer-123", expires_in=86400, inference_daily_limit=250)
 print(admin.token_stats(token["id"]))
+admin.set_token_inference_limit(token["id"], 500)
 ```
 
-Do not expose `EVUEDIT_SERVER_TOKEN` to browser or end-user code. Use `client.close()` or a `with EvueditClient(...) as client:` block to close the underlying HTTP session.
+Client tokens default to 100 inference jobs per UTC day and can be configured from 100 to 1,000,000. The server admin token is unlimited. Do not expose `EVUEDIT_SERVER_TOKEN` to browser or end-user code. Use `client.close()` or a `with EvueditClient(...) as client:` block to close the underlying HTTP session.
 
 ## API summary
 
 - `health()`, `capabilities()`, `plan(...)`, `suggest_tools(...)`
 - `submit_job(...)`, `submit_workflow(...)`
 - `job.refresh()`, `job.wait(...)`, `job.watch(...)`, `job.cancel()`, `job.download_result(...)`
-- `stats()`, `token_stats(...)`, `create_token(...)`, `list_tokens()`, `revoke_token(...)` (admin token required)
+- `stats()`, `token_stats(...)`, `create_token(...)`, `set_token_inference_limit(...)`, `list_tokens()`, `revoke_token(...)` (admin token required)
 - Errors returned by the server raise `EvueditAPIError`, with `status`, `code`, and `body` attributes when available.

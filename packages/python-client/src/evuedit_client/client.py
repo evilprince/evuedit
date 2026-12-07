@@ -155,13 +155,17 @@ class EvueditClient:
         ).json()
 
     def create_token(self, name: str, *, expires_in: Optional[int] = None,
-                     expires_at: Optional[str] = None) -> JsonObject:
+                     expires_at: Optional[str] = None,
+                     inference_daily_limit: Optional[int] = None) -> JsonObject:
         self._require_admin("create client tokens")
         if expires_in is not None and expires_at is not None:
             raise TypeError("provide expires_in or expires_at, not both")
         if expires_in is None and expires_at is None:
             raise TypeError("expires_in or expires_at is required")
         body: JsonObject = {"name": name}
+        if inference_daily_limit is not None:
+            self._validate_inference_limit(inference_daily_limit)
+            body["inferenceDailyLimit"] = inference_daily_limit
         if expires_in is not None:
             body["expiresIn"] = expires_in
         if expires_at is not None:
@@ -182,6 +186,23 @@ class EvueditClient:
             auth_token=self.admin_token,
         ).json()
 
+    def set_token_inference_limit(self, token_id: str, inference_daily_limit: int) -> JsonObject:
+        self._require_admin("update client token limits")
+        if not token_id:
+            raise TypeError("token_id is required")
+        self._validate_inference_limit(inference_daily_limit)
+        return self._request(
+            "/v1/admin/tokens/{}".format(quote(token_id, safe="")),
+            "PATCH",
+            auth_token=self.admin_token,
+            json={"inferenceDailyLimit": inference_daily_limit},
+        ).json()
+
+    @staticmethod
+    def _validate_inference_limit(value: int) -> None:
+        if isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 1_000_000:
+            raise TypeError("inference_daily_limit must be an integer from 100 to 1000000")
+
     def _require_admin(self, operation: str) -> None:
         if not self.admin_token:
             raise TypeError("admin_token is required to {}".format(operation))
@@ -189,9 +210,17 @@ class EvueditClient:
     def plan(self, query: str, *, session: Optional[str] = None,
              modules: Optional[str] = None, agent: Optional[str] = None,
              agents: Optional[Union[str, Sequence[str]]] = None,
-             model: Optional[str] = None, timeout: float = 180.0) -> JsonObject:
+             model: Optional[str] = None, user_token: Optional[str] = None,
+             timeout: float = 180.0) -> JsonObject:
         if not isinstance(query, str) or not query.strip():
             raise TypeError("query is required")
+        if user_token is not None:
+            if not isinstance(user_token, str) or not user_token.strip():
+                raise TypeError("user_token must be a non-empty string when provided")
+            if len(user_token) > 256:
+                raise TypeError("user_token is invalid")
+            if not self.admin_token or self.token != self.admin_token:
+                raise TypeError("user_token delegation requires a client configured with admin_token")
         if session is not None and (not isinstance(session, str) or not session.strip()):
             raise TypeError("session must be a non-empty string when provided")
         supported_agents = {"image", "video", "inference"}
@@ -208,7 +237,7 @@ class EvueditClient:
             raise TypeError("agents must contain image, video, and/or inference")
         request_id = str(uuid.uuid4())
         payload: JsonObject = {"type": "plan", "requestId": request_id, "query": query}
-        for key, value in (("session", session), ("modules", modules), ("agent", agent), ("agents", agent_list), ("model", model)):
+        for key, value in (("userToken", user_token), ("session", session), ("modules", modules), ("agent", agent), ("agents", agent_list), ("model", model)):
             if value is not None:
                 payload[key] = value
         message = self._agent_request(payload, "plan", request_id, timeout)

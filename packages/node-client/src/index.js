@@ -217,11 +217,11 @@ export class EvueditClient {
     }), callback);
   }
 
-  createToken({ name, expiresIn, expiresAt } = {}, callback) {
+  createToken({ name, expiresIn, expiresAt, inferenceDailyLimit } = {}, callback) {
     if (!this.adminToken) throw new TypeError('adminToken is required to create client tokens');
     const promise = this._request('/v1/admin/tokens', {
       method: 'POST',
-      body: { name, ...(expiresIn === undefined ? {} : { expiresIn }), ...(expiresAt === undefined ? {} : { expiresAt }) },
+      body: { name, ...(expiresIn === undefined ? {} : { expiresIn }), ...(expiresAt === undefined ? {} : { expiresAt }), ...(inferenceDailyLimit === undefined ? {} : { inferenceDailyLimit }) },
       authToken: this.adminToken
     });
     return withCallback(promise, callback);
@@ -242,13 +242,29 @@ export class EvueditClient {
     return withCallback(promise, callback);
   }
 
-  plan({ query, session, modules, agent, agents, model, signal, timeout = 180000 } = {}, callback) {
-    const promise = this._plan({ query, session, modules, agent, agents, model, signal, timeout });
+  setTokenInferenceLimit(tokenId, inferenceDailyLimit, callback) {
+    if (!this.adminToken) throw new TypeError('adminToken is required to update client token limits');
+    if (typeof tokenId !== 'string' || !tokenId.trim()) throw new TypeError('tokenId is required');
+    if (!Number.isInteger(inferenceDailyLimit) || inferenceDailyLimit < 100 || inferenceDailyLimit > 1_000_000) {
+      throw new TypeError('inferenceDailyLimit must be an integer from 100 to 1000000');
+    }
+    const promise = this._request(`/v1/admin/tokens/${encodeURIComponent(tokenId)}`, {
+      method: 'PATCH',
+      body: { inferenceDailyLimit },
+      authToken: this.adminToken
+    });
     return withCallback(promise, callback);
   }
 
-  async _plan({ query, session, modules, agent, agents, model, signal, timeout }) {
+  plan({ query, userToken, session, modules, agent, agents, model, signal, timeout = 180000 } = {}, callback) {
+    const promise = this._plan({ query, userToken, session, modules, agent, agents, model, signal, timeout });
+    return withCallback(promise, callback);
+  }
+
+  async _plan({ query, userToken, session, modules, agent, agents, model, signal, timeout }) {
     if (typeof query !== 'string' || !query.trim()) throw new TypeError('query is required');
+    if (userToken !== undefined && (typeof userToken !== 'string' || !userToken.trim())) throw new TypeError('userToken must be a non-empty string when provided');
+    if (userToken !== undefined && (!this.adminToken || this.token !== this.adminToken)) throw new TypeError('userToken delegation requires a client configured with adminToken');
     if (session !== undefined && (typeof session !== 'string' || !session.trim())) throw new TypeError('session must be a non-empty string when provided');
     if (agent !== undefined && !['image', 'video', 'inference'].includes(agent)) throw new TypeError('agent must be image, video, or inference when provided');
     if (agent !== undefined && agents !== undefined) throw new TypeError('provide either agent or agents, not both');
@@ -290,7 +306,7 @@ export class EvueditClient {
       };
       signal?.addEventListener('abort', onAbort, { once: true });
       socket.on('open', () => {
-        socket.send(JSON.stringify({ type: 'plan', requestId, query, session, modules, agent, agents: agentList, model }));
+        socket.send(JSON.stringify({ type: 'plan', requestId, query, userToken, session, modules, agent, agents: agentList, model }));
       });
       socket.on('message', (raw) => {
         let message;

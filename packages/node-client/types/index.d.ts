@@ -16,11 +16,14 @@ export interface CreateTokenOptions {
   expiresIn?: number;
   /** Absolute expiry timestamp in RFC3339/ISO 8601 format. */
   expiresAt?: string | Date;
+  /** Maximum inference jobs for this client token per UTC day (100–1,000,000). Defaults to the server setting. */
+  inferenceDailyLimit?: number;
 }
 
 export interface ClientToken {
   id: string;
   name: string;
+  inferenceDailyLimit: number;
   createdAt: string;
   expiresAt: string;
   revokedAt?: string;
@@ -84,6 +87,8 @@ export interface SubmitWorkflowOptions {
 
 export interface PlanOptions {
   query: string;
+  /** Active client token to attribute planner usage to. Accepted only when this client uses adminToken. */
+  userToken?: string;
   /** Optional caller-chosen conversation key, for example "campaign-42". */
   session?: string;
   /** Restrict planning to one agent. Omit to let OpenAI identify the agent. */
@@ -212,6 +217,7 @@ export class EvueditClient {
   createToken(options: CreateTokenOptions, callback?: NodeCallback<CreatedClientToken>): Promise<CreatedClientToken> | void;
   listTokens(callback?: NodeCallback<{ tokens: ClientToken[] }>): Promise<{ tokens: ClientToken[] }> | void;
   revokeToken(tokenId: string, callback?: NodeCallback<ClientToken>): Promise<ClientToken> | void;
+  setTokenInferenceLimit(tokenId: string, inferenceDailyLimit: number, callback?: NodeCallback<ClientToken>): Promise<ClientToken> | void;
   plan(options: PlanOptions, callback?: NodeCallback<PlanResult>): Promise<PlanResult> | void;
   /** Suggests caller-defined function calls through OpenAI only; never executes them. */
   suggestTools(options: SuggestToolsOptions, callback?: NodeCallback<SuggestToolsResult>): Promise<SuggestToolsResult> | void;

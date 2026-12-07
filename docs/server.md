@@ -27,6 +27,7 @@ All `/v1` routes require `Authorization: Bearer <token>`. Normal API routes acce
 | POST | `/v1/admin/tokens` | Create a client token with a required expiry (admin only; raw token returned once) |
 | GET | `/v1/admin/tokens` | List client token metadata (admin only) |
 | DELETE | `/v1/admin/tokens/{id}` | Revoke a client token immediately (admin only) |
+| PATCH | `/v1/admin/tokens/{id}` | Set that token's inference jobs per UTC day (admin only) |
 | POST | `/v1/jobs` | Submit a single-module job or an ordered image/video workflow; returns `202` and a job ID |
 | GET | `/v1/jobs/{id}` | Read job state and result filenames |
 | GET | `/v1/jobs/{id}/events?after={eventId}` | WebSocket job and log events; `after` resumes from an event ID |
@@ -45,7 +46,7 @@ curl http://127.0.0.1:8080/v1/stats \
   -H "Authorization: Bearer $EVUEDIT_CLIENT_TOKEN"
 ```
 
-Set `HF_TOKEN` in the server environment to enable the inference agent's Hugging Face capability. The server enforces a default limit of 20 inference jobs per authenticated client per UTC day; configure it with `--inference-daily-limit`. Usage records are persisted beneath the data directory. See the [inference module guide](modules/evuinference.md) for capability/model/provider configuration, task limits, and logging.
+Set `HF_TOKEN` in the server environment to enable the inference agent's Hugging Face capability. The admin token is unlimited. Client tokens default to 100 inference jobs per UTC day; configure the server default with `--inference-daily-limit` (minimum 100), or set an individual client's allowance when creating its token or later with the admin token. The per-token range is 100–1,000,000. Daily usage is charged when an `evuinference` job is submitted, not when `plan()` generates a suggestion. Usage records are persisted beneath the data directory. See the [inference module guide](modules/evuinference.md) for capability/model/provider configuration, task limits, and logging.
 
 Create a client token with either `expiresIn` (seconds, from 60 seconds to 10 years) or `expiresAt` (an RFC3339 timestamp), but not both. The token is returned only in the creation response; the server persists its SHA-256 hash under `<data-dir>/.evuedit/tokens.json` with owner-only permissions. Expired and revoked tokens are rejected on HTTP and WebSocket requests. Jobs and planner sessions are isolated by client token. This initial token store is local to a single server instance; multi-replica deployments need shared token storage before scaling beyond one replica.
 
@@ -63,7 +64,8 @@ const admin = new EvueditClient({
 
 const issued = await admin.createToken({
   name: 'customer-123',
-  expiresAt: new Date(subscriptionEndsAt).toISOString()
+  expiresAt: new Date(subscriptionEndsAt).toISOString(),
+  inferenceDailyLimit: 250
 });
 // Show issued.token to the authenticated user once; do not log it.
 
@@ -75,6 +77,7 @@ console.log(await userClient.capabilities());
 ```
 
 Use `admin.listTokens()` to display token metadata and `admin.revokeToken(id)` to end access before its expiry.
+Use `admin.setTokenInferenceLimit(id, 500)` to change a client's daily inference allowance later. A client token cannot change its own allowance, and plan requests do not consume inference quota.
 
 Example request:
 
@@ -117,7 +120,7 @@ kubectl create configmap evuedit-bunny \
 kubectl rollout restart deployment/evuedit-server
 ```
 
-The WebSocket agent endpoint accepts one JSON message per connection. Planner requests use `{ "type": "plan", "requestId": "...", "query": "...", "session": "optional-name", "agents": ["image", "inference"] }`. The `agents` field is optional; without it OpenAI chooses from image, video, and inference. The enabled inference capability descriptions, inputs, settings, limits, and license notes are included in planner context; provider/model IDs and credentials stay server-side. It replies with `plan.result`, selected `agents`, suggested output, plus structured `steps` for supported image/video workflows, or `plan.error`. Planning requires `OPENAI_API_KEY` in the server environment. Session history is persisted under `<data-dir>/.evuedit/sessions/`; names are caller supplied and sessions are serialized by the server to prevent concurrent updates from overwriting one another.
+The WebSocket agent endpoint accepts one JSON message per connection. Planner requests use `{ "type": "plan", "requestId": "...", "query": "...", "session": "optional-name", "agents": ["image", "inference"] }`. An admin-authenticated request may also include `userToken` to attribute planner query and provider-token usage to that active client token; this field is rejected for client-token connections, is validated by the server, and is never sent to OpenAI. Use it only from a trusted backend over HTTPS/WSS. Delegated sessions are scoped to the target client token. The `agents` field is optional; without it OpenAI chooses from image, video, and inference. The enabled inference capability descriptions, inputs, settings, limits, and license notes are included in planner context; provider/model IDs and credentials stay server-side. It replies with `plan.result`, selected `agents`, suggested output, plus structured `steps` for supported image/video workflows, or `plan.error`. Planning requires `OPENAI_API_KEY` in the server environment. Session history is persisted under `<data-dir>/.evuedit/sessions/`; names are caller supplied and sessions are serialized by the server to prevent concurrent updates from overwriting one another.
 
 For caller-owned tools, send `{ "type": "suggest", "requestId": "...", "query": "...", "agentDescription": "...", "tools": [...] }` to the same authenticated WebSocket. `tools` uses OpenAI function-tool definitions with `strict: true`. The server strictly accepts only these five request fields, validates the schemas, and sends only the supplied description, query, and tool definitions (plus fixed routing instructions) to OpenAI. It responds with `suggest.result` containing `suggestions: [{ "name": "function_name", "arguments": {} }]` and optional explanatory `output`, or `suggest.error`. This path is stateless, uses OpenAI only, never executes the suggested functions, and never adds Evuedit modules or agent context. The caller must validate and execute returned suggestions. `OPENAI_API_KEY` is required; the model comes from the server's `OPENAI_MODEL` setting or its default.
 

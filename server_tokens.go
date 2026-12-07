@@ -21,27 +21,34 @@ import (
 const maxTokenRequestBytes = 16 * 1024
 
 type issuedToken struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Hash      string     `json:"hash"`
-	CreatedAt time.Time  `json:"createdAt"`
-	ExpiresAt time.Time  `json:"expiresAt"`
-	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+	ID                  string     `json:"id"`
+	Name                string     `json:"name"`
+	Hash                string     `json:"hash"`
+	InferenceDailyLimit int        `json:"inferenceDailyLimit"`
+	CreatedAt           time.Time  `json:"createdAt"`
+	ExpiresAt           time.Time  `json:"expiresAt"`
+	RevokedAt           *time.Time `json:"revokedAt,omitempty"`
 }
 
 type issuedTokenView struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	CreatedAt time.Time  `json:"createdAt"`
-	ExpiresAt time.Time  `json:"expiresAt"`
-	RevokedAt *time.Time `json:"revokedAt,omitempty"`
-	Token     string     `json:"token,omitempty"`
+	ID                  string     `json:"id"`
+	Name                string     `json:"name"`
+	InferenceDailyLimit int        `json:"inferenceDailyLimit"`
+	CreatedAt           time.Time  `json:"createdAt"`
+	ExpiresAt           time.Time  `json:"expiresAt"`
+	RevokedAt           *time.Time `json:"revokedAt,omitempty"`
+	Token               string     `json:"token,omitempty"`
 }
 
 type createTokenRequest struct {
-	Name      string    `json:"name"`
-	ExpiresIn int64     `json:"expiresIn,omitempty"`
-	ExpiresAt time.Time `json:"expiresAt,omitempty"`
+	Name                string    `json:"name"`
+	ExpiresIn           int64     `json:"expiresIn,omitempty"`
+	ExpiresAt           time.Time `json:"expiresAt,omitempty"`
+	InferenceDailyLimit int       `json:"inferenceDailyLimit,omitempty"`
+}
+
+type updateTokenRequest struct {
+	InferenceDailyLimit int `json:"inferenceDailyLimit"`
 }
 
 func tokenHash(token string) string {
@@ -90,6 +97,9 @@ func (s *jobService) loadIssuedTokens() error {
 	for _, record := range records {
 		if record.ID == "" || len(record.Hash) != 64 || record.ExpiresAt.IsZero() {
 			return errors.New("token store contains an invalid record")
+		}
+		if record.InferenceDailyLimit < 100 {
+			record.InferenceDailyLimit = s.inferenceDailyLimit
 		}
 		s.issuedTokens[record.ID] = record
 	}
@@ -193,9 +203,13 @@ func (s *jobService) adminTokens(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "route not found")
 		return
 	}
+	if r.Method == http.MethodPatch {
+		s.updateIssuedToken(w, r, parts[3])
+		return
+	}
 	if r.Method != http.MethodDelete {
-		w.Header().Set("Allow", "DELETE")
-		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use DELETE")
+		w.Header().Set("Allow", "DELETE, PATCH")
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use DELETE or PATCH")
 		return
 	}
 	s.revokeIssuedToken(w, parts[3])
@@ -264,7 +278,15 @@ func (s *jobService) createIssuedToken(w http.ResponseWriter, r *http.Request) {
 	}
 	record := issuedToken{
 		ID: hex.EncodeToString(idBytes), Name: request.Name, Hash: tokenHash(token),
-		CreatedAt: now, ExpiresAt: expiresAt,
+		InferenceDailyLimit: request.InferenceDailyLimit,
+		CreatedAt:           now, ExpiresAt: expiresAt,
+	}
+	if record.InferenceDailyLimit == 0 {
+		record.InferenceDailyLimit = s.inferenceDailyLimit
+	}
+	if record.InferenceDailyLimit < 100 || record.InferenceDailyLimit > 1_000_000 {
+		writeAPIError(w, http.StatusBadRequest, "invalid_inference_limit", "inferenceDailyLimit must be between 100 and 1000000")
+		return
 	}
 	s.tokenMu.Lock()
 	s.issuedTokens[record.ID] = record
@@ -278,6 +300,42 @@ func (s *jobService) createIssuedToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, tokenView(record, token))
+}
+
+func (s *jobService) updateIssuedToken(w http.ResponseWriter, r *http.Request, id string) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxTokenRequestBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var request updateTokenRequest
+	if err := decoder.Decode(&request); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_token_request", "provide inferenceDailyLimit as a JSON integer")
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		writeAPIError(w, http.StatusBadRequest, "invalid_token_request", "request body must contain one JSON object")
+		return
+	}
+	if request.InferenceDailyLimit < 100 || request.InferenceDailyLimit > 1_000_000 {
+		writeAPIError(w, http.StatusBadRequest, "invalid_inference_limit", "inferenceDailyLimit must be between 100 and 1000000")
+		return
+	}
+	s.tokenMu.Lock()
+	defer s.tokenMu.Unlock()
+	record, exists := s.issuedTokens[id]
+	if !exists {
+		writeAPIError(w, http.StatusNotFound, "token_not_found", "token does not exist")
+		return
+	}
+	previous := record
+	record.InferenceDailyLimit = request.InferenceDailyLimit
+	s.issuedTokens[id] = record
+	if err := s.persistIssuedTokensLocked(); err != nil {
+		s.issuedTokens[id] = previous
+		writeAPIError(w, http.StatusInternalServerError, "token_store_error", "could not update client token")
+		return
+	}
+	writeJSON(w, http.StatusOK, tokenView(record, ""))
 }
 
 func (s *jobService) revokeIssuedToken(w http.ResponseWriter, id string) {
@@ -304,7 +362,7 @@ func (s *jobService) revokeIssuedToken(w http.ResponseWriter, id string) {
 
 func tokenView(record issuedToken, token string) issuedTokenView {
 	return issuedTokenView{
-		ID: record.ID, Name: record.Name, CreatedAt: record.CreatedAt,
+		ID: record.ID, Name: record.Name, InferenceDailyLimit: record.InferenceDailyLimit, CreatedAt: record.CreatedAt,
 		ExpiresAt: record.ExpiresAt, RevokedAt: record.RevokedAt, Token: token,
 	}
 }

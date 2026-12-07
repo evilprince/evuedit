@@ -47,13 +47,14 @@ const admin = new EvueditClient({
 
 const issued = await admin.createToken({
   name: `customer-${customerId}`,
-  expiresAt: new Date(subscriptionEndsAt).toISOString()
+  expiresAt: new Date(subscriptionEndsAt).toISOString(),
+  inferenceDailyLimit: 250
 });
 
 // Return issued.token to the authenticated user once. Never log it.
 ```
 
-The server stores only a hash of each token. `expiresAt` is an RFC3339 timestamp; alternatively, use `expiresIn` in seconds (60 seconds through 10 years). The server rejects expired tokens automatically. Use `admin.listTokens()` to list token metadata and `admin.revokeToken(issued.id)` to revoke access early. Client tokens are scoped to their own jobs and planner sessions. The admin credential is required for all three token-management methods.
+The server stores only a hash of each token. `expiresAt` is an RFC3339 timestamp; alternatively, use `expiresIn` in seconds (60 seconds through 10 years). The server rejects expired tokens automatically. Client tokens default to 100 inference jobs per UTC day; pass `inferenceDailyLimit` to set 100–1,000,000 jobs, or update it later with `admin.setTokenInferenceLimit(issued.id, 500)`. The admin token itself has no inference job limit. Use `admin.listTokens()` to list token metadata and `admin.revokeToken(issued.id)` to revoke access early. Client tokens are scoped to their own jobs and planner sessions. The admin credential is required for all token-management methods.
 
 Read server usage stats or inspect an issued client's usage with the admin client. These endpoints require `EVUEDIT_SERVER_TOKEN`; regular client tokens cannot access stats. Values are held in server memory and reset when the server restarts.
 
@@ -91,6 +92,18 @@ const followUp = await client.plan({
 });
 console.log(followUp.output);
 ```
+
+Your backend can also make a planner request on behalf of a client by using its admin-configured client and passing that client's active token as `userToken`:
+
+```js
+const plan = await admin.plan({
+  query: 'Create an image for my coffee launch',
+  userToken: issued.token,
+  session: 'campaign-42'
+});
+```
+
+The server accepts `userToken` only when the WebSocket is authenticated with `adminToken`. It validates that the token is active, attributes planner query and provider-token usage to that client's token ID, and scopes the session to that client. The token is not forwarded to OpenAI. Send this only from your trusted backend over HTTPS/WSS. This attributes planner usage; `plan()` itself does not submit an inference job or consume its daily job allowance.
 
 The session history is stored by the server under its data directory with owner-only file permissions. The Node client does not create or infer a session name. Without `session`, each planning request is stateless. This endpoint returns a suggested command; it does not execute it.
 

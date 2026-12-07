@@ -64,6 +64,32 @@ test('plan connects with bearer auth and sends the caller session', async (t) =>
   assert.equal(result.output, 'Suggested module: evuthumb');
 });
 
+test('admin plan can pass a user token for server-side usage attribution', async (t) => {
+  let received;
+  const requested = new Promise((resolve) => { received = resolve; });
+  const fixture = await startSocketFixture((socket) => {
+    socket.once('message', (raw) => {
+      const message = JSON.parse(raw.toString());
+      received(message);
+      socket.send(JSON.stringify({ type: 'plan.result', requestId: message.requestId, output: 'ok' }));
+    });
+  });
+  t.after(fixture.close);
+  const admin = new EvueditClient({ baseURL: fixture.client.baseURL, adminToken: 'test-token' });
+
+  await admin.plan({ query: 'create a thumbnail', userToken: 'evu-customer-token' });
+  const message = await requested;
+  assert.equal(message.userToken, 'evu-customer-token');
+});
+
+test('client-token plan cannot request delegated user attribution', async () => {
+  const client = new EvueditClient({ baseURL: 'http://127.0.0.1:1', token: 'test-token' });
+  await assert.rejects(
+    client.plan({ query: 'create a thumbnail', userToken: 'evu-other-token' }),
+    /userToken delegation requires a client configured with adminToken/
+  );
+});
+
 test('plan rejects an unauthorized WebSocket handshake', async (t) => {
   const fixture = await startSocketFixture(() => {});
   t.after(fixture.close);

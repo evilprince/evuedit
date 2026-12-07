@@ -32,7 +32,7 @@ const (
 	defaultServerListen        = "127.0.0.1:8080"
 	defaultDataDir             = "./evuedit-server-data"
 	defaultMaxUpload           = int64(1024 * 1024 * 1024)
-	defaultInferenceDailyLimit = 20
+	defaultInferenceDailyLimit = 100
 	jobRetention               = 24 * time.Hour
 )
 
@@ -68,8 +68,8 @@ func runServer(args []string, stdout, stderr io.Writer) error {
 	if *maxUpload < 1 {
 		return errors.New("--max-upload-bytes must be positive")
 	}
-	if *inferenceDailyLimit < 1 {
-		return errors.New("--inference-daily-limit must be positive")
+	if *inferenceDailyLimit < 100 {
+		return errors.New("--inference-daily-limit must be at least 100")
 	}
 	if strings.TrimSpace(*token) == "" {
 		return errors.New("set EVUEDIT_SERVER_TOKEN or pass --token before starting the server")
@@ -581,6 +581,28 @@ func (s *jobService) authenticatedPrincipal(r *http.Request) (string, bool) {
 	return "", false
 }
 
+func (s *jobService) issuedTokenPrincipal(token string) (string, bool) {
+	if token == "" || len(token) > 256 {
+		return "", false
+	}
+	providedHash := tokenHash(token)
+	s.tokenMu.RLock()
+	defer s.tokenMu.RUnlock()
+	if s.tokenStoreErr != nil {
+		return "", false
+	}
+	now := time.Now().UTC()
+	for _, record := range s.issuedTokens {
+		if record.RevokedAt != nil || !now.Before(record.ExpiresAt) {
+			continue
+		}
+		if subtle.ConstantTimeCompare([]byte(providedHash), []byte(record.Hash)) == 1 {
+			return record.ID, true
+		}
+	}
+	return "", false
+}
+
 func (s *jobService) capabilities(w http.ResponseWriter) {
 	type moduleCapability struct {
 		Name        string        `json:"name"`
@@ -613,6 +635,7 @@ type agentPlanRequest struct {
 	Type      string   `json:"type"`
 	RequestID string   `json:"requestId"`
 	Query     string   `json:"query"`
+	UserToken string   `json:"userToken,omitempty"`
 	Session   string   `json:"session,omitempty"`
 	Modules   string   `json:"modules,omitempty"`
 	Agent     string   `json:"agent,omitempty"`
@@ -673,6 +696,22 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal := requestPrincipal(r.Context())
+	if request.UserToken != "" {
+		if principal != "admin" {
+			_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.error", "requestId": request.RequestID, "error": "userToken delegation is allowed only with the server admin credential"})
+			return
+		}
+		if len(request.UserToken) > 256 {
+			_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.error", "requestId": request.RequestID, "error": "userToken is invalid or expired"})
+			return
+		}
+		delegatedPrincipal, ok := s.issuedTokenPrincipal(request.UserToken)
+		if !ok {
+			_ = writeAgentMessage(ctx, connection, map[string]string{"type": "plan.error", "requestId": request.RequestID, "error": "userToken is invalid or expired"})
+			return
+		}
+		principal = delegatedPrincipal
+	}
 	s.recordAgentQuery(principal)
 	usage := s.plannerUsageFor(principal)
 	var plannedWorkflow []workflowStepSpec
@@ -681,7 +720,7 @@ func (s *jobService) planAgent(w http.ResponseWriter, r *http.Request) {
 	usage.selectedAgents = &plannedAgents
 	args := make([]string, 0, 8)
 	if request.Session != "" {
-		args = append(args, "--session", scopedPlannerSession(requestPrincipal(r.Context()), request.Session))
+		args = append(args, "--session", scopedPlannerSession(principal, request.Session))
 	}
 	if request.Modules != "" {
 		args = append(args, "--module", request.Modules)
@@ -992,13 +1031,17 @@ type inferenceUsageFile struct {
 }
 
 func (s *jobService) reserveInferenceUsage(principal string) error {
+	if principal == "admin" {
+		return nil
+	}
+	limit := s.inferenceLimitForPrincipal(principal)
 	s.inferenceUsageMu.Lock()
 	defer s.inferenceUsageMu.Unlock()
 	if err := s.loadInferenceUsageLocked(); err != nil {
 		return err
 	}
-	if s.inferenceUsage[principal] >= s.inferenceDailyLimit {
-		return fmt.Errorf("%w: %d jobs per client per UTC day", errInferenceLimitReached, s.inferenceDailyLimit)
+	if s.inferenceUsage[principal] >= limit {
+		return fmt.Errorf("%w: %d jobs per client per UTC day", errInferenceLimitReached, limit)
 	}
 	s.inferenceUsage[principal]++
 	if err := s.saveInferenceUsageLocked(); err != nil {
@@ -1009,6 +1052,9 @@ func (s *jobService) reserveInferenceUsage(principal string) error {
 }
 
 func (s *jobService) releaseInferenceUsage(principal string) error {
+	if principal == "admin" {
+		return nil
+	}
 	s.inferenceUsageMu.Lock()
 	defer s.inferenceUsageMu.Unlock()
 	if err := s.loadInferenceUsageLocked(); err != nil {
@@ -1018,6 +1064,18 @@ func (s *jobService) releaseInferenceUsage(principal string) error {
 		s.inferenceUsage[principal]--
 	}
 	return s.saveInferenceUsageLocked()
+}
+
+func (s *jobService) inferenceLimitForPrincipal(principal string) int {
+	if principal == "admin" {
+		return 0 // The admin credential is not subject to client inference quotas.
+	}
+	s.tokenMu.RLock()
+	defer s.tokenMu.RUnlock()
+	if record, ok := s.issuedTokens[principal]; ok && record.InferenceDailyLimit >= 100 {
+		return record.InferenceDailyLimit
+	}
+	return s.inferenceDailyLimit
 }
 
 func (s *jobService) loadInferenceUsageLocked() error {
