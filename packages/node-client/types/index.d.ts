@@ -6,6 +6,7 @@ export interface ClientOptions {
   token?: string;
   /** Server admin credential. Keep this on your backend; never expose it in browser code. */
   adminToken?: string;
+  /** Planner wait timeout in milliseconds; defaults to five minutes. */
   timeout?: number;
   fetchImpl?: typeof fetch;
 }

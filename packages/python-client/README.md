@@ -43,7 +43,7 @@ for module in client.capabilities()["modules"]:
 
 ## Plan a prompt
 
-`plan()` sends an authenticated WebSocket request to `/v1/agent`. Planning returns suggestions and does not start a job.
+`plan()` sends an authenticated WebSocket request to `/v1/agent`. Planning returns suggestions and does not start a job. Its default timeout is five minutes; override `timeout` in seconds when needed.
 
 ```python
 plan = client.plan(

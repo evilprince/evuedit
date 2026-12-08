@@ -213,7 +213,7 @@ class EvueditClient:
              modules: Optional[str] = None, agent: Optional[str] = None,
              agents: Optional[Union[str, Sequence[str]]] = None,
              model: Optional[str] = None, user_token: Optional[str] = None,
-             timeout: float = 180.0) -> JsonObject:
+             timeout: float = 300.0) -> JsonObject:
         if not isinstance(query, str) or not query.strip():
             raise TypeError("query is required")
         if user_token is not None:
@@ -284,7 +284,7 @@ class EvueditClient:
         )
 
     def suggest_tools(self, query: str, agent_description: str,
-                      tools: Sequence[Mapping[str, Any]], *, timeout: float = 180.0) -> JsonObject:
+                      tools: Sequence[Mapping[str, Any]], *, timeout: float = 300.0) -> JsonObject:
         if not isinstance(query, str) or not query.strip():
             raise TypeError("query is required")
         if not isinstance(agent_description, str) or not agent_description.strip():

@@ -256,7 +256,7 @@ export class EvueditClient {
     return withCallback(promise, callback);
   }
 
-  plan({ query, userToken, session, modules, agent, agents, model, signal, timeout = 180000 } = {}, callback) {
+  plan({ query, userToken, session, modules, agent, agents, model, signal, timeout = 300000 } = {}, callback) {
     const promise = this._plan({ query, userToken, session, modules, agent, agents, model, signal, timeout });
     return withCallback(promise, callback);
   }
@@ -347,7 +347,7 @@ export class EvueditClient {
     });
   }
 
-  suggestTools({ query, agentDescription, tools, signal, timeout = 180000 } = {}, callback) {
+  suggestTools({ query, agentDescription, tools, signal, timeout = 300000 } = {}, callback) {
     const promise = this._suggestTools({ query, agentDescription, tools, signal, timeout });
     return withCallback(promise, callback);
   }

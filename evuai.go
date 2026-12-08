@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path"
@@ -981,7 +982,7 @@ func callPlannerAPIWithUsage(apiKey string, request plannerRequest, usage *plann
 	if err != nil {
 		return plannerResponse{}, fmt.Errorf("encode request: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.openai.com/v1/responses", bytes.NewReader(body))
 	if err != nil {
@@ -1007,6 +1008,7 @@ func callPlannerAPIWithUsage(apiKey string, request plannerRequest, usage *plann
 		usage.recordOpenAI(0, 0)
 		return plannerResponse{}, fmt.Errorf("decode API response: %w", err)
 	}
+	log.Printf("OpenAI Responses API usage: request_id=%q model=%q input_tokens=%d output_tokens=%d", resp.Header.Get("x-request-id"), request.Model, result.Usage.InputTokens, result.Usage.OutputTokens)
 	usage.recordOpenAI(result.Usage.InputTokens, result.Usage.OutputTokens)
 	return result, nil
 }

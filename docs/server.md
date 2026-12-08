@@ -41,6 +41,8 @@ For sequential image/video transformations, submit `module=workflow`, one upload
 
 `GET /v1/stats` requires the server admin token configured with `EVUEDIT_SERVER_TOKEN`; issued client tokens receive `403`. It returns stats recorded for the admin token itself. The admin can inspect an issued client's stats with `/v1/admin/tokens/{id}/stats`. Stats reset when the server restarts and are not written to disk. The response includes logical agent queries, OpenAI queries and API requests, input/output token counts reported by each API, Hugging Face fallback queries, and Hugging Face image inference and text generation request counts. Hugging Face input/output token totals include reported counts from text generation and the conversational fallback; image inference does not report text token usage. Counts cover planner requests made through this server's `/v1/agent` WebSocket and inference jobs submitted to it; standalone CLI calls are not included.
 
+Each successful OpenAI Responses API call also writes one server log line with the OpenAI request ID, model, and reported input/output token counts. Failed or timed-out calls do not include token counts because OpenAI did not return usage data.
+
 ```sh
 curl http://127.0.0.1:8080/v1/stats \
   -H "Authorization: Bearer $EVUEDIT_CLIENT_TOKEN"

@@ -76,7 +76,7 @@ console.log(await client.health());
 
 ## Plan with a conversation session
 
-`plan()` uses the authenticated WebSocket endpoint and can pass a caller-chosen session name to the server-side `evuai` planner. Set `OPENAI_API_KEY` in the server environment. Reuse the same session name for follow-up requests; use a different name to start a separate conversation. Agent selection is optional: without `agent` or `agents`, OpenAI chooses the appropriate agents and modules. Supported agents are `image`, `video`, and the separate `inference` agent. Inference capability descriptions are included in the planner request, so OpenAI can select `image` plus `inference` when generation and image processing are both needed. The result's `agents` field reports the selected agents.
+`plan()` uses the authenticated WebSocket endpoint and can pass a caller-chosen session name to the server-side `evuai` planner. Set `OPENAI_API_KEY` in the server environment. The default planner wait timeout is five minutes; override it with `timeout` in milliseconds when the request needs a different limit. Reuse the same session name for follow-up requests; use a different name to start a separate conversation. Agent selection is optional: without `agent` or `agents`, OpenAI chooses the appropriate agents and modules. Supported agents are `image`, `video`, and the separate `inference` agent. Inference capability descriptions are included in the planner request, so OpenAI can select `image` plus `inference` when generation and image processing are both needed. The result's `agents` field reports the selected agents.
 
 ```js
 const first = await client.plan({
