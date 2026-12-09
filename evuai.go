@@ -22,7 +22,7 @@ import (
 var plannerSchemas embed.FS
 
 const moduleSelectionInstructions = `Select the evuedit agent or agent combination and module plan that best matches the user's request. Use select_evuedit_module. Return every agent needed, including inference when a configured inference capability augments image or video work. Choose one module for a single operation. For a necessary multi-agent workflow, set module to the first step and list later compatible workflow modules in additional_modules in execution order. Do not add modules unless each performs a required transformation. Choose "none" if no module can perform the request. Do not create CLI arguments in this step.`
-const argumentPlanningInstructions = `You are the evuedit CLI planner. Use the provided module function schemas for a single operation. If the request requires multiple sequential image transformations, call create_evuedit_workflow once with steps in execution order. The first step consumes the user's uploaded input; each later step consumes the immediately previous step's output. Put each step's module-specific arguments as a JSON object encoded in the arguments string. Never add local paths for file, logo, content_file, or other uploaded inputs; use null for those fields. Do not invent options or execute commands.`
+const argumentPlanningInstructions = `You are the evuedit CLI planner. Use the provided module function schemas for a single operation. If the request requires multiple sequential image transformations, call create_evuedit_workflow once with steps in execution order. The first step consumes the user's uploaded input; each later step consumes the immediately previous step's output. Put each step's module-specific arguments as a JSON object encoded in the arguments string. Never invent local paths for uploaded inputs. Preserve a file or logo path only when the user explicitly supplied it for a local CLI command, including evumarketing's generate_and_upload_assets action. Use null for other uploaded-input fields. Do not invent options or execute commands.`
 
 type plannerModule struct {
 	Name        string
@@ -36,6 +36,7 @@ var plannerModules = []plannerModule{
 	{Name: "evuthumb", Description: "Create YouTube, Instagram, or Facebook thumbnails from an image using a built-in template; supports regular headlines or structured JSON content with branding, rich text, and overlay assets. Server deployments can publish generated images to a configured Bunny CDN."},
 	{Name: "evumotion", Description: "Create a short animated portrait video from a still image, headline, and motion template."},
 	{Name: "evuads", Description: "Generate image assets for Google Ads campaign types, with optional logo assets."},
+	{Name: "evumarketing", Description: "Use Google's Google Ads API to list accounts, query metrics, and validate asset mutations with explicit approval."},
 	{Name: "evuinference", Description: "Use enabled inference capabilities for image generation or long-form text generation. Task/input contracts and limits are server-configured; provider, model, endpoints, and credentials stay server-side."},
 }
 
@@ -49,6 +50,7 @@ var plannerAgents = []plannerAgent{
 	{Name: "image", Description: "Edit, compose, resize, and prepare image assets.", Modules: []string{"evufilters", "evubgrm", "evuthumb", "evuads"}},
 	{Name: "video", Description: "Create animated videos and apply video color presets.", Modules: []string{"preset", "evumotion"}},
 	{Name: "inference", Description: "Generate image assets or long-form text using enabled, server-configured inference models and capabilities; can augment image or video workflows.", Modules: []string{"evuinference"}},
+	{Name: "evumarketing", Description: "Manage Google Ads accounts and reporting through Google's API, with validation and approval before asset mutations.", Modules: []string{"evumarketing"}},
 }
 
 type plannerTool struct {
@@ -241,8 +243,8 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	suggestToolsPath := fs.String("suggest-tools", "", "Suggest a function call using only the caller-supplied tools in this JSON file")
 	agentDescription := fs.String("agent-description", "", "Description of the external agent for --suggest-tools")
 	modules := fs.String("module", "", "Comma-separated modules to consider (default: all modules)")
-	agentName := fs.String("agent", "", "Use one agent directly (image, video, or inference), skipping module routing")
-	agentsArg := fs.String("agents", "", "Use one or more agents (comma-separated: image,video,inference), skipping module routing")
+	agentName := fs.String("agent", "", "Use one agent directly (image, video, inference, or evumarketing), skipping module routing")
+	agentsArg := fs.String("agents", "", "Use one or more agents (comma-separated: image,video,inference,evumarketing), skipping module routing")
 	sessionName := fs.String("session", "", "Continue a named local conversation session")
 	model := fs.String("model", "", "OpenAI model (default: OPENAI_MODEL or gpt-6.1-terra)")
 	hfModel := fs.String("hf-model", "", "Hugging Face fallback model (default: HF_MODEL or openai/gpt-oss-120b:cheapest)")
@@ -502,7 +504,7 @@ func modulesForPlannerAgents(agentNames []string, allowed []plannerModule) ([]pl
 			}
 		}
 		if selected == nil {
-			return nil, fmt.Errorf("unknown agent %q; available agents: image, video, inference", agentName)
+			return nil, fmt.Errorf("unknown agent %q; available agents: image, video, inference, evumarketing", agentName)
 		}
 		for _, module := range selected.Modules {
 			agentSet[module] = true
@@ -831,12 +833,13 @@ func workflowPlannerTool(modules []plannerModule, moduleTools []plannerTool) pla
 
 func workflowToolPrefix(module string) string {
 	prefixes := map[string]string{
-		"evubgrm":    "remove_image_background",
-		"evufilters": "run_image_filters",
-		"evuthumb":   "run_thumbnail",
-		"evuads":     "run_google_ads_assets",
-		"evumotion":  "run_motion_video",
-		"preset":     "run_video_preset",
+		"evubgrm":      "remove_image_background",
+		"evufilters":   "run_image_filters",
+		"evuthumb":     "run_thumbnail",
+		"evuads":       "run_google_ads_assets",
+		"evumarketing": "run_google_marketing",
+		"evumotion":    "run_motion_video",
+		"preset":       "run_video_preset",
 	}
 	return prefixes[module]
 }
@@ -1093,9 +1096,9 @@ func printSuggestion(w io.Writer, call plannerOutput) error {
 		return fmt.Errorf("decode arguments for %s: %w", call.Name, err)
 	}
 	module := ""
-	for _, candidate := range []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads", "evuinference"} {
+	for _, candidate := range []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads", "evumarketing", "evuinference"} {
 		isInferenceTool := candidate == "evuinference" && (strings.Contains(call.Name, "generate_image") || strings.Contains(call.Name, "generate_text"))
-		if isInferenceTool || candidate != "evuinference" && strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads"}[candidate]) {
+		if isInferenceTool || candidate != "evuinference" && strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads", "evumarketing": "google_marketing"}[candidate]) {
 			module = candidate
 			break
 		}

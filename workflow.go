@@ -306,6 +306,8 @@ func agentForWorkflowModule(module string) string {
 		return "video"
 	case "evuinference":
 		return "inference"
+	case "evumarketing":
+		return "evumarketing"
 	case "evubgrm", "evufilters", "evuthumb", "evuads":
 		return "image"
 	default:

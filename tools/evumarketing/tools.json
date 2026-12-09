@@ -1,0 +1,26 @@
+[
+  {
+    "type": "function",
+    "name": "run_google_marketing",
+    "description": "Run one Google Ads API operation through the evumarketing module. List accounts, query read-only metrics, upload assets from JSON operations, or generate campaign-sized images with evuads and upload them after showing a validateOnly preview and obtaining explicit user approval.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "platform": { "type": "string", "enum": ["google"] },
+        "action": { "type": "string", "enum": ["list_accessible_customers", "query_ads_metrics", "create_asset_or_mutate", "generate_and_upload_assets"] },
+        "customer_id": { "type": "string", "description": "Ten digit Google Ads customer ID; required for query and asset mutation, empty for account discovery." },
+        "gaql": { "type": "string", "description": "Read-only Google Ads Query Language SELECT query for query_ads_metrics; empty for other actions." },
+        "operations": { "type": "string", "description": "JSON array of Google Ads asset mutation operations; required for create_asset_or_mutate, empty otherwise." },
+        "file": { "type": ["string", "null"], "description": "Source image path for local CLI generate_and_upload_assets, or null when the caller supplies a multipart upload; null for other actions." },
+        "logo": { "type": ["string", "null"], "description": "Optional logo image path for local CLI generation, or null when supplied as a multipart upload or omitted." },
+        "adtype": { "type": ["string", "null"], "enum": ["performance_max", "demand_gen", "responsive_display", "search_image_assets", "fixed_display", null], "description": "Google Ads image preset for generate_and_upload_assets; null for other actions." },
+        "fit": { "type": ["string", "null"], "enum": ["pad", "crop", null], "description": "Image fitting mode; null uses pad." },
+        "padding": { "type": ["string", "null"], "description": "Padding mode: blur, auto, or #RRGGBB; null uses blur." },
+        "output_dir": { "type": ["string", "null"], "description": "Optional directory for generated local image files; null uses the default output directory." }
+      },
+      "required": ["platform", "action", "customer_id", "gaql", "operations", "file", "logo", "adtype", "fit", "padding", "output_dir"],
+      "additionalProperties": false
+    },
+    "strict": true
+  }
+]

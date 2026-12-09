@@ -181,6 +181,8 @@ type serverJob struct {
 	subscribers     map[chan jobEvent]struct{}
 }
 
+type serverJobExecutionKey struct{}
+
 func newServerJob(parent context.Context, id, module, workspace string) *serverJob {
 	ctx, cancel := context.WithCancel(parent)
 	job := &serverJob{
@@ -947,13 +949,13 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, ok := uploads["file"]; !ok && (isWorkflow || toolRequiresProperty(s.modules[module], "file")) {
-		writeAPIError(w, http.StatusBadRequest, "missing_file", "upload the primary input using the file field")
-		return
-	}
 	var options map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(optionsJSON), &options); err != nil || options == nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_options", "options must be a JSON object")
+		return
+	}
+	if _, ok := uploads["file"]; !ok && (isWorkflow || moduleRequiresFile(module, s.modules[module], options)) {
+		writeAPIError(w, http.StatusBadRequest, "missing_file", "upload the primary input using the file field")
 		return
 	}
 	var toolArgs []string
@@ -1150,6 +1152,17 @@ func toolRequiresProperty(definition plannerTool, property string) bool {
 	return false
 }
 
+func moduleRequiresFile(module string, definition plannerTool, options map[string]json.RawMessage) bool {
+	if module == "evumarketing" {
+		var action string
+		if json.Unmarshal(options["action"], &action) == nil {
+			return action == "generate_and_upload_assets"
+		}
+		return false
+	}
+	return toolRequiresProperty(definition, "file")
+}
+
 func buildJobArgs(module string, options map[string]json.RawMessage, uploads map[string]string, definition plannerTool, outputDir, jobID string) ([]string, error) {
 	var schema struct {
 		Properties map[string]json.RawMessage `json:"properties"`
@@ -1177,7 +1190,7 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 		}
 		_ = localPath
 	}
-	if _, ok := uploads["file"]; !ok && toolRequiresProperty(definition, "file") {
+	if _, ok := uploads["file"]; !ok && moduleRequiresFile(module, definition, options) {
 		return nil, errors.New("file upload is required")
 	}
 	properties := make([]string, 0, len(options)+len(uploads)+2)
@@ -1501,7 +1514,7 @@ func (s *jobService) runJob(job *serverJob) {
 			job.setState("failed", readErr.Error())
 			return
 		}
-		jobContext := job.ctx
+		jobContext := context.WithValue(job.ctx, serverJobExecutionKey{}, true)
 		if job.module == "evuinference" {
 			jobContext = context.WithValue(jobContext, inferenceUsageHookKey{}, func(task string, inputTokens, outputTokens int64) {
 				s.statsMu.Lock()

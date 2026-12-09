@@ -54,7 +54,7 @@ The preset tool is intended for YouTube Shorts, Instagram Reels, and Facebook Re
 
 ## Presets
 
-For complete usage examples, input requirements, output settings, and descriptions of every look, see the [preset module guide](docs/modules/preset.md). The [module documentation index](docs/modules/README.md) lists module guides and the documentation standard for future tools.
+For complete usage examples, input requirements, output settings, and descriptions of every look, see the [preset module guide](docs/modules/preset.md). The [module documentation index](docs/modules/README.md) lists module guides and the documentation standard for future tools. The Google Ads API agent is documented in the [`evumarketing` module guide](docs/modules/evumarketing.md).
 
 Discover recommendations with `evuedit --tool preset --list-use-cases`, then inspect matches with `evuedit --tool preset --use-case food-video`. Preset color properties and tags are stored separately from the tag vocabulary and use-case definitions in `presets.json` and `use_cases.json`; both are embedded at build time.
 
