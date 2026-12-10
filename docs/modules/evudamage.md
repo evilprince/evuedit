@@ -1,0 +1,50 @@
+# Vehicle damage detection with `evudamage`
+
+`evudamage` detects visible body damage in vehicle photos with a local YOLO model and writes an annotated image plus a JSON report. Results are **assistive**: every report has `requiresHumanReview: true`, and a person should confirm findings before they are relied on.
+
+## Install
+
+```sh
+./scripts/install-evudamage.sh
+```
+
+This creates a Python venv at `~/.local/share/evuedit/damage-venv`, installs `ultralytics`, and downloads the weights to `~/.local/share/evuedit/damage-models/trained.pt`. Python 3.10–3.13 is required. Use `--weights-file PATH` to supply weights you already have, or `--runtime-only` to skip the model. The default weights come from [ReverendBayes/YOLO11m-Car-Damage-Detector](https://github.com/ReverendBayes/YOLO11m-Car-Damage-Detector).
+
+Overrides: `EVU_DAMAGE_PYTHON` (interpreter), `EVU_DAMAGE_VENV` (venv folder), `EVU_DAMAGE_WEIGHTS` (weights file) or `--weights`.
+
+> **Licensing:** Ultralytics is AGPL-3.0 unless you hold an enterprise licence, and the default weights were fine-tuned on a third-party dataset (CarDD). Review both before commercial use. The detector is isolated behind this module so the model can be replaced.
+
+## Usage
+
+```sh
+evuedit --module evudamage --file ./front-left.jpg --output car1
+evuedit --module evudamage --input-dir ./inspection-photos --conf 0.4
+```
+
+- `--file` with `--output <name>` writes `<name>.json` and `<name>-annotated.jpg` to `~/evueditout`.
+- `--input-dir` processes supported images (JPEG, PNG, WebP) directly in a folder, writing `<stem>-damage.json` and `<stem>-damage-annotated.jpg` for each. One failing image is reported and the rest continue.
+- `--conf` sets the minimum confidence (0.01–1, default 0.25).
+- Existing outputs are never overwritten, and all names are checked before inference starts.
+
+## Report format
+
+```json
+{
+  "version": "1.0",
+  "source": "car.jpg",
+  "model": "trained.pt",
+  "confidenceThreshold": 0.25,
+  "image": { "width": 1920, "height": 1080 },
+  "detections": [{ "class": "dent", "confidence": 0.9, "bbox": [x1, y1, x2, y2] }],
+  "summary": { "dent": 1, "scratch": 2 },
+  "annotatedImage": "car1-annotated.jpg",
+  "requiresHumanReview": true,
+  "disclaimer": "..."
+}
+```
+
+`bbox` is in source-image pixels. Detections are sorted by confidence. Classes are `dent`, `scratch`, `crack`, `shattered_glass`, `broken_lamp`, and `flat_tire`.
+
+## Accuracy notes
+
+The model's author reports strong results for shattered glass and flat tires, and weaker results for dents (recall about 0.52) and cracks (mAP50 about 0.62), measured on its own test split. Validate on your own photos before depending on it. The function schema for planners is in [`tools/evudamage/tools.json`](../../tools/evudamage/tools.json); `evuai`, server jobs, and workflows do not include this module yet.
