@@ -1,6 +1,8 @@
 # Inference module
 
-`evuinference` is the separate inference agent. It advertises named, enabled capabilities from the server registry, including each capability's task, inputs, settings, limits, and license notes. OpenAI may select inference alongside the image or video agent when a request needs both kinds of work. The selected tools receive only capability arguments; provider names, model IDs, provider routes, endpoints, and credentials stay server-side.
+`evuinference` is the separate inference agent. It advertises named, enabled capabilities from the server registry, including each capability's task, inputs, settings, limits, and license notes. `evuai` should select it for supported text/data work: extract structured fields from supplied text, including PDF text already extracted by another tool; summarize, classify, clean, normalize, translate, rewrite, or transform supplied text. It can also combine with image/video agents when needed. Provider names, model IDs, provider routes, endpoints, and credentials stay server-side.
+
+The text capability accepts prompt text only. It does not open local file paths, parse PDF bytes, or perform OCR. For PDF extraction, first use a PDF/OCR tool to produce page text, then pass that text to `generate_text` or the Python client's `extract_structured_pages()` helper.
 
 ## Image generation: `generate_image`
 
@@ -22,7 +24,7 @@ Output is written to `~/evueditout`. On the server, submit a job with `module: "
 
 The long-text capability sends a chat-completion request to Hugging Face's OpenAI-compatible Inference Providers endpoint, using the model configured in [`inference_capabilities.json`](../../inference_capabilities.json). The default model is `Qwen/Qwen2.5-72B-Instruct`. The model and provider route are server-controlled. It accepts up to 32,000 prompt characters, limits generated output to 8,192 tokens, and writes the response as a `.txt` job result.
 
-Use the inference agent to plan a text-generation request, or submit it directly:
+Use the inference agent to plan a text extraction/transformation request, or submit it directly:
 
 ```js
 const job = await client.submitJob({

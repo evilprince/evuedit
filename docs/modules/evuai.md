@@ -17,6 +17,8 @@ Provider, model, request limits, and credentials are controlled by the inference
 
 Without `--agent` or `--agents`, inference first selects an agent/module plan, then prepares arguments using only the selected modules' tool schemas. To constrain planning, use one agent with `--agent` or multiple agents with comma-separated `--agents`. The image agent includes `evufilters`, `evubgrm`, `evuthumb`, and `evuads`; the video agent includes `preset` and `evumotion`; the inference agent exposes enabled capabilities; and `evumarketing` provides Google Ads account, metrics, and asset mutation tools.
 
+Text/data extraction and transformation requests should select `inference` when their source text is included or available as text. This includes extracting fields from already-extracted PDF text, summarizing, classifying, cleaning, normalizing, translating, and rewriting. The inference capability cannot open a raw PDF or a local file path; extract/OCR the PDF text first. See the [inference guide](evuinference.md).
+
 ```sh
 evuai --agent image "make a thumbnail from ./dish.jpg with headline FRESH OFF THE GRILL"
 evuai --agents image,video "remove the background, animate the image, then apply a color preset"

@@ -19,12 +19,12 @@
   {
     "type": "function",
     "name": "generate_text",
-    "description": "Generate long-form text using the server-configured Qwen inference capability. Provide a prompt and maximum output token count; do not provide model IDs, provider names, endpoints, or credentials.",
+    "description": "Generate or transform text with the server-configured text inference capability. Use for extracting fields or data from supplied text, including already-extracted PDF text; summarizing, classifying, cleaning, normalizing, translating, rewriting, or structuring text. The capability accepts text only and cannot open/OCR a PDF or read local files. Provide a prompt and maximum output token count; do not provide model IDs, provider names, endpoints, or credentials.",
     "parameters": {
       "type": "object",
       "properties": {
         "capability": { "type": "string", "enum": ["generate_text"], "description": "Select the long-text generation capability." },
-        "prompt": { "type": "string", "description": "The user request or source material to turn into long-form text. Maximum 32000 characters." },
+        "prompt": { "type": "string", "description": "The requested text/data operation plus its source text. For extraction, state the desired fields or schema and include the source text (or PDF text already extracted by another tool). Maximum 32000 characters." },
         "max_tokens": { "type": "integer", "description": "Maximum generated tokens, from 1 through 8192." },
         "output": { "type": "string", "description": "Output text filename, not a path. Use a .txt filename." }
       },
