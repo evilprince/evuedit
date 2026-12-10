@@ -27,6 +27,8 @@ DEFAULT_OVERLAP_CHARS = 500
 DEFAULT_MAX_OUTPUT_TOKENS = 8_000
 MAX_OUTPUT_TOKENS = 8_192
 DEFAULT_POLL_REQUEST_TIMEOUT = 630.0
+MAX_ADAPTIVE_SPLIT_DEPTH = 7
+MIN_ADAPTIVE_SPLIT_CHARS = 500
 
 
 def extract_structured_pages(
@@ -100,6 +102,7 @@ def extract_structured_pages(
                 max_tokens=max_tokens, job_timeout=job_timeout,
                 poll_request_timeout=poll_request_timeout,
                 poll_interval=poll_interval, on_progress=on_progress,
+                checkpoint_path=checkpoint_path,
             )
             if checkpoint_file:
                 _write_checkpoint(checkpoint_file, parsed)
@@ -162,6 +165,7 @@ def _run_chunk_with_recovery(
     poll_request_timeout: float,
     poll_interval: float,
     on_progress: Optional[ProgressCallback],
+    checkpoint_path: Optional[Path] = None,
     prompt_char_limit: int = DEFAULT_PROMPT_CHAR_LIMIT,
     depth: int = 0,
     branch: str = "",
@@ -169,6 +173,13 @@ def _run_chunk_with_recovery(
     prompt = _chunk_prompt(prefix, suffix, chunk)
     if len(prompt) > prompt_char_limit:
         raise ValueError("retry chunk exceeds prompt_char_limit")
+    retry_checkpoint = None
+    if checkpoint_path is not None:
+        digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        retry_checkpoint = checkpoint_path / "retry-chunk-{}-{}.json".format(chunk_number, digest)
+        cached = _read_checkpoint(retry_checkpoint)
+        if cached is not None:
+            return cached, []
     suffix_name = "-" + branch if branch else ""
     output_name = "document-{}-chunk-{:04d}{}.txt".format(run_id, chunk_number, suffix_name)
     job = client.submit_job("evuinference", options={
@@ -197,10 +208,12 @@ def _run_chunk_with_recovery(
         parsed = _parse_chunk_response(
             response_text, chunk_number, chunk["pageStart"], chunk["pageEnd"]
         )
+        if retry_checkpoint is not None:
+            _write_checkpoint(retry_checkpoint, parsed)
         return parsed, [job.id]
     except _ChunkJSONError as error:
         smaller = _split_chunk(chunk)
-        if depth >= 3 or smaller is None:
+        if depth >= MAX_ADAPTIVE_SPLIT_DEPTH or smaller is None:
             raise ValueError(
                 "chunk {} remained invalid JSON after {} adaptive split retries: {}".format(
                     chunk_number, depth, error
@@ -216,22 +229,27 @@ def _run_chunk_with_recovery(
             client, left, chunk_number, prefix, suffix, run_id,
             max_tokens=max_tokens, job_timeout=job_timeout,
             poll_request_timeout=poll_request_timeout, poll_interval=poll_interval,
-            on_progress=on_progress, prompt_char_limit=prompt_char_limit,
+            on_progress=on_progress, checkpoint_path=checkpoint_path,
+            prompt_char_limit=prompt_char_limit,
             depth=depth + 1, branch=branch + "a",
         )
         right_result, right_jobs = _run_chunk_with_recovery(
             client, right, chunk_number, prefix, suffix, run_id,
             max_tokens=max_tokens, job_timeout=job_timeout,
             poll_request_timeout=poll_request_timeout, poll_interval=poll_interval,
-            on_progress=on_progress, prompt_char_limit=prompt_char_limit,
+            on_progress=on_progress, checkpoint_path=checkpoint_path,
+            prompt_char_limit=prompt_char_limit,
             depth=depth + 1, branch=branch + "b",
         )
-        return _combine_chunk_results([left_result, right_result], chunk_number), left_jobs + right_jobs
+        combined = _combine_chunk_results([left_result, right_result], chunk_number)
+        if retry_checkpoint is not None:
+            _write_checkpoint(retry_checkpoint, combined)
+        return combined, left_jobs + right_jobs
 
 
 def _split_chunk(chunk: Mapping[str, Any]) -> Optional[tuple[JsonObject, JsonObject]]:
     text = chunk["text"]
-    if len(text) < 2_000:
+    if len(text) < MIN_ADAPTIVE_SPLIT_CHARS:
         return None
     midpoint = len(text) // 2
     low = len(text) // 4
