@@ -511,23 +511,20 @@ func (s *jobService) recordAgentQuery(principal string) {
 
 func (s *jobService) plannerUsageFor(principal string) *plannerUsageRecorder {
 	return &plannerUsageRecorder{
-		openAI: func(inputTokens, outputTokens int64, firstRequest bool) {
-			s.statsMu.Lock()
-			defer s.statsMu.Unlock()
-			stats := s.statsForPrincipalLocked(principal)
-			stats.OpenAI.Requests++
-			if firstRequest {
-				stats.OpenAI.Queries++
-			}
-			stats.OpenAI.InputTokens += inputTokens
-			stats.OpenAI.OutputTokens += outputTokens
-		},
 		huggingFace: func(inputTokens, outputTokens int64) {
 			s.statsMu.Lock()
 			defer s.statsMu.Unlock()
 			stats := s.statsForPrincipalLocked(principal)
 			stats.HuggingFace.FallbackQueries++
 			stats.HuggingFace.FallbackRequests++
+			stats.HuggingFace.InputTokens += inputTokens
+			stats.HuggingFace.OutputTokens += outputTokens
+		},
+		huggingFacePlanner: func(inputTokens, outputTokens int64) {
+			s.statsMu.Lock()
+			defer s.statsMu.Unlock()
+			stats := s.statsForPrincipalLocked(principal)
+			stats.HuggingFace.TextGenerationRequests++
 			stats.HuggingFace.InputTokens += inputTokens
 			stats.HuggingFace.OutputTokens += outputTokens
 		},
@@ -792,15 +789,14 @@ func (s *jobService) planExternalTools(w http.ResponseWriter, r *http.Request, c
 			return
 		}
 	}
-	apiKey := strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
-	if apiKey == "" {
-		fail("OPENAI_API_KEY is required")
+	if _, err := plannerTextCapability(); err != nil {
+		fail(err.Error())
 		return
 	}
 	principal := requestPrincipal(r.Context())
 	s.recordAgentQuery(principal)
 	usage := s.plannerUsageFor(principal)
-	suggestions, output, err := suggestExternalTools(apiKey, request.Query, request.AgentDescription, request.Tools, "", usage)
+	suggestions, output, err := suggestExternalTools(request.Query, request.AgentDescription, request.Tools, usage)
 	if err != nil {
 		fail(err.Error())
 		return

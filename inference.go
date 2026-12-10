@@ -63,14 +63,16 @@ type inferenceLimits struct {
 }
 
 type inferenceRequest struct {
-	Prompt string `json:"prompt"`
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
+	Prompt      string  `json:"prompt"`
+	Width       int     `json:"width"`
+	Height      int     `json:"height"`
+	Temperature float64 `json:"temperature,omitempty"`
 }
 
 type inferenceTextRequest struct {
-	Prompt    string
-	MaxTokens int
+	Prompt      string
+	MaxTokens   int
+	Temperature float64
 }
 
 type inferenceResult struct {
@@ -517,7 +519,7 @@ func verifyHuggingFaceProviderMappingAt(parent context.Context, capability infer
 
 func (provider huggingFaceInferenceProvider) Generate(parent context.Context, capability inferenceCapability, request inferenceRequest) (inferenceResult, error) {
 	if capability.Task == "text-generation" {
-		return provider.generateText(parent, capability, inferenceTextRequest{Prompt: request.Prompt, MaxTokens: request.Width})
+		return provider.generateText(parent, capability, inferenceTextRequest{Prompt: request.Prompt, MaxTokens: request.Width, Temperature: request.Temperature})
 	}
 	if provider.client == nil {
 		provider.client = http.DefaultClient
@@ -603,11 +605,15 @@ func (provider huggingFaceInferenceProvider) generateText(parent context.Context
 	if provider.client == nil {
 		provider.client = http.DefaultClient
 	}
-	requestBody, err := json.Marshal(map[string]any{
+	requestFields := map[string]any{
 		"model":      capability.Model,
 		"messages":   []map[string]string{{"role": "user", "content": request.Prompt}},
 		"max_tokens": request.MaxTokens,
-	})
+	}
+	if request.Temperature > 0 {
+		requestFields["temperature"] = request.Temperature
+	}
+	requestBody, err := json.Marshal(requestFields)
 	if err != nil {
 		return inferenceResult{}, fmt.Errorf("encode chat completion request: %w", err)
 	}

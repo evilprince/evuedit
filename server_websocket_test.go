@@ -74,7 +74,7 @@ func TestWebSocketRequiresBearerToken(t *testing.T) {
 
 func TestWebSocketPlannerExchangesRequestAndErrorResponse(t *testing.T) {
 	_, server := newWebSocketTestServer(t)
-	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("HF_TOKEN", "")
 	connection, _ := dialTestWebSocket(t, server.URL, "/v1/agent", "test-token")
 	request := map[string]string{
 		"type": "plan", "requestId": "request-1", "query": "make a thumbnail", "session": "campaign-test",
@@ -93,7 +93,7 @@ func TestWebSocketPlannerExchangesRequestAndErrorResponse(t *testing.T) {
 	if response["type"] != "plan.error" || response["requestId"] != "request-1" {
 		t.Fatalf("planner response = %#v, want plan.error for request-1", response)
 	}
-	if !strings.Contains(response["error"].(string), "OPENAI_API_KEY is required") {
+	if !strings.Contains(response["error"].(string), "HF_TOKEN is required") {
 		t.Fatalf("planner error = %v, want missing API key message", response["error"])
 	}
 }

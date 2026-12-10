@@ -9,13 +9,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
-	"net/http"
 	"os"
 	"path"
 	"sort"
 	"strings"
-	"time"
 )
 
 //go:embed tools/*/tools.json
@@ -80,15 +77,6 @@ type plannerOutput struct {
 	} `json:"content"`
 }
 
-type plannerRequest struct {
-	Model             string        `json:"model"`
-	Instructions      string        `json:"instructions"`
-	Input             string        `json:"input"`
-	Tools             []plannerTool `json:"tools"`
-	ToolChoice        string        `json:"tool_choice"`
-	ParallelToolCalls bool          `json:"parallel_tool_calls"`
-}
-
 type externalToolSuggestion struct {
 	Name      string         `json:"name"`
 	Arguments map[string]any `json:"arguments"`
@@ -146,7 +134,7 @@ func validFunctionName(name string) bool {
 	return true
 }
 
-func suggestExternalTools(apiKey, query, agentDescription string, tools []plannerTool, model string, usage *plannerUsageRecorder) ([]externalToolSuggestion, string, error) {
+func suggestExternalTools(query, agentDescription string, tools []plannerTool, usage *plannerUsageRecorder) ([]externalToolSuggestion, string, error) {
 	if strings.TrimSpace(query) == "" || strings.TrimSpace(agentDescription) == "" {
 		return nil, "", errors.New("query and agent description are required")
 	}
@@ -163,22 +151,11 @@ func suggestExternalTools(apiKey, query, agentDescription string, tools []planne
 	if totalSchemaSize > 512*1024 {
 		return nil, "", errors.New("function tool schemas exceed the allowed size")
 	}
-	model = strings.TrimSpace(model)
-	if model == "" {
-		model = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
-	}
-	if model == "" {
-		model = "gpt-6.1-terra"
-	}
 	input, err := json.Marshal(map[string]string{"agent_description": agentDescription, "query": query})
 	if err != nil {
 		return nil, "", err
 	}
-	response, err := callPlannerAPIWithUsage(apiKey, plannerRequest{
-		Model:        model,
-		Instructions: "Suggest which supplied function to call and its arguments. Use only the provided tools and the supplied agent description and query. Do not execute tools, invent undeclared arguments, or use outside context.",
-		Input:        string(input), Tools: tools, ToolChoice: "auto", ParallelToolCalls: false,
-	}, usage)
+	response, err := callInferencePlannerWithUsage(context.Background(), "Suggest which supplied function to call and its arguments. Use only the provided tools and the supplied agent description and query. Do not execute tools, invent undeclared arguments, or use outside context.", string(input), tools, usage)
 	if err != nil {
 		return nil, "", fmt.Errorf("suggest external tool call: %w", err)
 	}
@@ -192,11 +169,11 @@ func suggestExternalTools(apiKey, query, agentDescription string, tools []planne
 			continue
 		}
 		if !allowed[item.Name] {
-			return nil, "", fmt.Errorf("OpenAI returned undeclared function %q", item.Name)
+			return nil, "", fmt.Errorf("inference router returned undeclared function %q", item.Name)
 		}
 		var args map[string]any
 		if err := json.Unmarshal([]byte(item.Arguments), &args); err != nil || args == nil {
-			return nil, "", fmt.Errorf("OpenAI returned invalid arguments for %q", item.Name)
+			return nil, "", fmt.Errorf("inference router returned invalid arguments for %q", item.Name)
 		}
 		suggestions = append(suggestions, externalToolSuggestion{Name: item.Name, Arguments: args})
 	}
@@ -208,24 +185,21 @@ func runEvuai(args []string, stdout, stderr io.Writer) error {
 }
 
 type plannerUsageRecorder struct {
-	openAI         func(inputTokens, outputTokens int64, firstRequest bool)
-	huggingFace    func(inputTokens, outputTokens int64)
-	openAIRequests int
-	workflowSteps  *[]workflowStepSpec
-	selectedAgents *[]string
-}
-
-func (u *plannerUsageRecorder) recordOpenAI(inputTokens, outputTokens int64) {
-	if u == nil || u.openAI == nil {
-		return
-	}
-	u.openAIRequests++
-	u.openAI(inputTokens, outputTokens, u.openAIRequests == 1)
+	huggingFace        func(inputTokens, outputTokens int64)
+	huggingFacePlanner func(inputTokens, outputTokens int64)
+	workflowSteps      *[]workflowStepSpec
+	selectedAgents     *[]string
 }
 
 func (u *plannerUsageRecorder) recordHuggingFace(inputTokens, outputTokens int64) {
 	if u != nil && u.huggingFace != nil {
 		u.huggingFace(inputTokens, outputTokens)
+	}
+}
+
+func (u *plannerUsageRecorder) recordHuggingFacePlanner(inputTokens, outputTokens int64) {
+	if u != nil && u.huggingFacePlanner != nil {
+		u.huggingFacePlanner(inputTokens, outputTokens)
 	}
 }
 
@@ -246,7 +220,7 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	agentName := fs.String("agent", "", "Use one agent directly (image, video, inference, or evumarketing), skipping module routing")
 	agentsArg := fs.String("agents", "", "Use one or more agents (comma-separated: image,video,inference,evumarketing), skipping module routing")
 	sessionName := fs.String("session", "", "Continue a named local conversation session")
-	model := fs.String("model", "", "OpenAI model (default: OPENAI_MODEL or gpt-6.1-terra)")
+	model := fs.String("model", "", "Deprecated: evuai uses the configured generate_text inference capability")
 	hfModel := fs.String("hf-model", "", "Hugging Face fallback model (default: HF_MODEL or openai/gpt-oss-120b:cheapest)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -269,15 +243,14 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 		if strings.TrimSpace(*sessionName) != "" || strings.TrimSpace(*modules) != "" || strings.TrimSpace(*agentName) != "" || strings.TrimSpace(*agentsArg) != "" {
 			return errors.New("--suggest-tools cannot be combined with --session, --module, --agent, or --agents")
 		}
-		apiKey := strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
-		if apiKey == "" {
-			return errors.New("OPENAI_API_KEY is required")
+		if _, err := plannerTextCapability(); err != nil {
+			return err
 		}
 		tools, err := loadExternalSuggestionTools(*suggestToolsPath)
 		if err != nil {
 			return err
 		}
-		suggestions, output, err := suggestExternalTools(apiKey, *query, *agentDescription, tools, *model, usage)
+		suggestions, output, err := suggestExternalTools(*query, *agentDescription, tools, usage)
 		if err != nil {
 			return err
 		}
@@ -291,9 +264,8 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 			return err
 		}
 	}
-	apiKey := strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
-	if apiKey == "" {
-		return errors.New("OPENAI_API_KEY is required")
+	if _, err := plannerTextCapability(); err != nil {
+		return err
 	}
 	availableModules, err := selectPlannerModules(*modules)
 	if err != nil {
@@ -320,12 +292,8 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 			return err
 		}
 	}
-	chosenModel := strings.TrimSpace(*model)
-	if chosenModel == "" {
-		chosenModel = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
-	}
-	if chosenModel == "" {
-		chosenModel = "gpt-6.1-terra"
+	if strings.TrimSpace(*model) != "" {
+		fmt.Fprintln(stderr, "Note: --model is ignored; evuai uses the configured generate_text inference capability.")
 	}
 	chosenHFModel := strings.TrimSpace(*hfModel)
 	if chosenHFModel == "" {
@@ -353,10 +321,7 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 		}
 		agentLabel := strings.Join(selectedAgents, ",")
 		input := formatSessionInput(session, fmt.Sprintf("The user selected these agents: %s. Agent descriptions and enabled inference capabilities:\n%s\nChoose the most suitable module function for a single task, or create an ordered workflow across compatible image/video modules when multiple transformations are required. When a configured inference capability complements a selected image or video task, return tool calls for both required capabilities. Every workflow step must identify its agent. Current user request:\n%s", agentLabel, plannerAgentDescriptions(availableModules), *query))
-		response, err := callPlannerAPIWithUsage(apiKey, plannerRequest{
-			Model: chosenModel, Instructions: argumentPlanningInstructions, Input: input,
-			Tools: selectedTools, ToolChoice: "auto", ParallelToolCalls: false,
-		}, usage)
+		response, err := callInferencePlannerWithUsage(context.Background(), argumentPlanningInstructions, input, selectedTools, usage)
 		if err != nil {
 			return fmt.Errorf("plan %s agent arguments: %w", agentLabel, err)
 		}
@@ -390,10 +355,7 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 		return savePlannerSessionTurn(session, *query, "agents:"+agentLabel, summarizePlannerResponse(response))
 	}
 	selectionInput := formatSessionInput(session, "Available evuedit modules:\n"+moduleDescriptions.String()+"\nCurrent user request:\n"+*query)
-	selectionResponse, err := callPlannerAPIWithUsage(apiKey, plannerRequest{
-		Model: chosenModel, Instructions: moduleSelectionInstructions, Input: selectionInput,
-		Tools: []plannerTool{moduleSelectorTool(moduleList, availableAgentNames(availableModules))}, ToolChoice: "auto", ParallelToolCalls: false,
-	}, usage)
+	selectionResponse, err := callInferencePlannerWithUsage(context.Background(), moduleSelectionInstructions, selectionInput, []plannerTool{moduleSelectorTool(moduleList, availableAgentNames(availableModules))}, usage)
 	if err != nil {
 		return fmt.Errorf("select module: %w", err)
 	}
@@ -437,11 +399,8 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	if selectedAgentLabel == "" {
 		selectedAgentLabel = plannerAgentForModule(selection.Module)
 	}
-	argumentResponse, err := callPlannerAPIWithUsage(apiKey, plannerRequest{
-		Model: chosenModel, Instructions: argumentPlanningInstructions,
-		Input: formatSessionInput(session, "Selected agents: "+selectedAgentLabel+". Selected module: "+selection.Module+". Later workflow modules, if any, are in order: "+strings.Join(selection.AdditionalModules, " → ")+". Use only the selected agents' tools; when complementary non-sequential capabilities are needed, return a tool call for each required capability. Selection reason: "+selection.Reason+".\nCurrent user request:\n"+*query),
-		Tools: selectedTools, ToolChoice: "auto", ParallelToolCalls: false,
-	}, usage)
+	argumentResponse, err := callInferencePlannerWithUsage(context.Background(), argumentPlanningInstructions,
+		formatSessionInput(session, "Selected agents: "+selectedAgentLabel+". Selected module: "+selection.Module+". Later workflow modules, if any, are in order: "+strings.Join(selection.AdditionalModules, " → ")+". Use only the selected agents' tools; when complementary non-sequential capabilities are needed, return a tool call for each required capability. Selection reason: "+selection.Reason+".\nCurrent user request:\n"+*query), selectedTools, usage)
 	if err != nil {
 		return fmt.Errorf("plan %s arguments: %w", selection.Module, err)
 	}
@@ -450,7 +409,7 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 		return planErr
 	}
 	if len(selection.AdditionalModules) > 0 && !found {
-		return errors.New("OpenAI did not return the requested multi-step workflow plan")
+		return errors.New("inference router did not return the requested multi-step workflow plan")
 	}
 	if found {
 		if len(selection.AdditionalModules) > 0 {
@@ -974,46 +933,6 @@ func responseText(result plannerResponse) string {
 		}
 	}
 	return strings.TrimSpace(strings.Join(parts, "\n"))
-}
-
-func callPlannerAPI(apiKey string, request plannerRequest) (plannerResponse, error) {
-	return callPlannerAPIWithUsage(apiKey, request, nil)
-}
-
-func callPlannerAPIWithUsage(apiKey string, request plannerRequest, usage *plannerUsageRecorder) (plannerResponse, error) {
-	body, err := json.Marshal(request)
-	if err != nil {
-		return plannerResponse{}, fmt.Errorf("encode request: %w", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.openai.com/v1/responses", bytes.NewReader(body))
-	if err != nil {
-		return plannerResponse{}, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return plannerResponse{}, fmt.Errorf("call OpenAI Responses API: %w", err)
-	}
-	defer resp.Body.Close()
-	var responseBody bytes.Buffer
-	if _, err := io.Copy(&responseBody, io.LimitReader(resp.Body, 8<<20)); err != nil {
-		return plannerResponse{}, fmt.Errorf("read API response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		usage.recordOpenAI(0, 0)
-		return plannerResponse{}, fmt.Errorf("OpenAI API returned %s: %s", resp.Status, strings.TrimSpace(responseBody.String()))
-	}
-	var result plannerResponse
-	if err := json.Unmarshal(responseBody.Bytes(), &result); err != nil {
-		usage.recordOpenAI(0, 0)
-		return plannerResponse{}, fmt.Errorf("decode API response: %w", err)
-	}
-	log.Printf("OpenAI Responses API usage: request_id=%q model=%q input_tokens=%d output_tokens=%d", resp.Header.Get("x-request-id"), request.Model, result.Usage.InputTokens, result.Usage.OutputTokens)
-	usage.recordOpenAI(result.Usage.InputTokens, result.Usage.OutputTokens)
-	return result, nil
 }
 
 func loadPlannerTools(moduleList string) ([]plannerTool, error) {
