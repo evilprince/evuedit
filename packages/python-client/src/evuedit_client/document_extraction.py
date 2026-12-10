@@ -21,6 +21,7 @@ DEFAULT_CHUNK_CHAR_TARGET = 18_000
 DEFAULT_OVERLAP_CHARS = 500
 DEFAULT_MAX_OUTPUT_TOKENS = 8_000
 MAX_OUTPUT_TOKENS = 8_192
+DEFAULT_POLL_REQUEST_TIMEOUT = 630.0
 
 
 def extract_structured_pages(
@@ -33,6 +34,7 @@ def extract_structured_pages(
     overlap_chars: int = DEFAULT_OVERLAP_CHARS,
     prompt_char_limit: int = DEFAULT_PROMPT_CHAR_LIMIT,
     job_timeout: float = 900.0,
+    poll_request_timeout: float = DEFAULT_POLL_REQUEST_TIMEOUT,
     poll_interval: float = 1.0,
     checkpoint_dir: Optional[Union[str, os.PathLike]] = None,
     on_progress: Optional[ProgressCallback] = None,
@@ -50,8 +52,8 @@ def extract_structured_pages(
         raise ValueError("max_tokens must be between 1 and 8192")
     if chunk_char_target < 1 or overlap_chars < 0 or overlap_chars >= chunk_char_target:
         raise ValueError("chunk_char_target must be positive and overlap_chars smaller than the target")
-    if prompt_char_limit < 1 or job_timeout <= 0 or poll_interval < 0:
-        raise ValueError("prompt_char_limit and job_timeout must be positive; poll_interval cannot be negative")
+    if prompt_char_limit < 1 or job_timeout <= 0 or poll_request_timeout <= 0 or poll_interval < 0:
+        raise ValueError("prompt_char_limit, job_timeout, and poll_request_timeout must be positive; poll_interval cannot be negative")
 
     normalized_pages = _normalize_pages(pages)
     schema_text = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
@@ -69,6 +71,7 @@ def extract_structured_pages(
     merged: JsonObject = {}
     evidence: List[JsonObject] = []
     conflicts: List[JsonObject] = []
+    warnings: List[str] = []
     completed: List[JsonObject] = []
     evidence_by_path: Dict[str, List[JsonObject]] = {}
     total = len(chunks)
@@ -95,7 +98,10 @@ def extract_structured_pages(
             })
             job_id = job.id
             try:
-                snapshot = job.wait(poll_interval=poll_interval, timeout=job_timeout)
+                wait_options = {"poll_interval": poll_interval, "timeout": job_timeout}
+                if getattr(job, "client", None) is not None:
+                    wait_options["request_timeout"] = poll_request_timeout
+                snapshot = job.wait(**wait_options)
             except TimeoutError:
                 try:
                     job.cancel()
@@ -110,7 +116,8 @@ def extract_structured_pages(
                 chunk_response = _read_text_result(job.download_result(), output_name, job.id)
             except ValueError as error:
                 raise ValueError("document extraction chunk {} job {}: {}".format(index, job.id, error)) from error
-            parsed = _parse_chunk_response(chunk_response, index)
+            parsed = _parse_chunk_response(chunk_response, index,
+                                           chunk["pageStart"], chunk["pageEnd"])
             if checkpoint_file:
                 _write_checkpoint(checkpoint_file, parsed)
         else:
@@ -118,6 +125,7 @@ def extract_structured_pages(
                                   "pageStart": chunk["pageStart"], "pageEnd": chunk["pageEnd"]})
 
         chunk_evidence = parsed.get("evidence", [])
+        warnings.extend(parsed.get("warnings", []))
         for item in chunk_evidence:
             key = _evidence_key(item)
             if key not in {_evidence_key(existing) for existing in evidence}:
@@ -140,7 +148,8 @@ def extract_structured_pages(
         "data": merged,
         "evidence": evidence,
         "conflicts": conflicts,
-        "needsReview": bool(conflicts),
+        "needsReview": bool(conflicts or warnings),
+        "warnings": warnings,
         "chunks": completed,
         "schemaHash": hashlib.sha256(schema_text.encode("utf-8")).hexdigest(),
     }
@@ -178,7 +187,8 @@ def _prompt_prefix(schema_text: str) -> str:
         "keys `data` and `evidence`. `data` must match the schema; use null for values not "
         "supported by these pages. Do not infer missing values. `evidence` must be an array "
         "of objects with `path` (JSON Pointer into data), `page` (page number), and `quote` "
-        "(short exact supporting text). Return JSON only, without markdown fences.\n\n"
+        "(short exact supporting text). `page` must be a JSON integer. Return JSON only, "
+        "without markdown fences.\n\n"
         "Complete extraction schema:\n" + schema_text
     )
 
@@ -270,7 +280,9 @@ def _read_text_result(archive_bytes: bytes, expected_name: str, job_id: Optional
         raise ValueError("could not read generated extraction result") from error
 
 
-def _parse_chunk_response(text: str, chunk_number: int) -> JsonObject:
+def _parse_chunk_response(text: str, chunk_number: int,
+                          page_start: Optional[int] = None,
+                          page_end: Optional[int] = None) -> JsonObject:
     value = text.strip()
     if value.startswith("```"):
         value = re.sub(r"^```(?:json)?\s*|\s*```$", "", value, flags=re.IGNORECASE)
@@ -281,18 +293,42 @@ def _parse_chunk_response(text: str, chunk_number: int) -> JsonObject:
     if not isinstance(result, dict) or not isinstance(result.get("data"), dict):
         raise ValueError("chunk {} must return an object with object-valued data".format(chunk_number))
     evidence = result.get("evidence", [])
-    if not isinstance(evidence, list):
-        raise ValueError("chunk {} evidence must be an array".format(chunk_number))
     clean_evidence = []
+    warnings = []
+    if not isinstance(evidence, list):
+        warnings.append("chunk {} returned malformed evidence; the evidence array was omitted".format(chunk_number))
+        evidence = []
+    elif "evidence" not in result:
+        warnings.append("chunk {} omitted the evidence array".format(chunk_number))
     for item in evidence:
-        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
-            raise ValueError("chunk {} evidence items require a JSON Pointer path".format(chunk_number))
-        if isinstance(item.get("page"), bool) or not isinstance(item.get("page"), int):
-            raise ValueError("chunk {} evidence items require an integer page".format(chunk_number))
-        if not isinstance(item.get("quote"), str):
-            raise ValueError("chunk {} evidence items require a quote string".format(chunk_number))
-        clean_evidence.append({"path": item["path"], "page": item["page"], "quote": item["quote"]})
-    return {"data": result["data"], "evidence": clean_evidence}
+        if not isinstance(item, dict):
+            warnings.append("chunk {} returned a non-object evidence item; omitted".format(chunk_number))
+            continue
+        page = _normalize_evidence_page(item.get("page"))
+        if not isinstance(item.get("path"), str) or not isinstance(item.get("quote"), str) or page is None:
+            warnings.append("chunk {} returned malformed evidence; item omitted".format(chunk_number))
+            continue
+        if page_start is not None and page_end is not None and not page_start <= page <= page_end:
+            warnings.append("chunk {} returned evidence for page {} outside its page range {}-{}; item omitted".format(
+                chunk_number, page, page_start, page_end
+            ))
+            continue
+        clean_evidence.append({"path": item["path"], "page": page, "quote": item["quote"]})
+    return {"data": result["data"], "evidence": clean_evidence, "warnings": warnings}
+
+
+def _normalize_evidence_page(value: Any) -> Optional[int]:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value > 0:
+        return value
+    if isinstance(value, float) and value.is_integer() and value > 0:
+        return int(value)
+    if isinstance(value, str):
+        match = re.fullmatch(r"(?:page\s*)?([1-9][0-9]*)", value.strip(), flags=re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+    return None
 
 
 def _merge_values(target: JsonObject, incoming: Mapping[str, Any], path: str,

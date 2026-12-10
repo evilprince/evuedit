@@ -260,6 +260,7 @@ class EvueditClient:
         overlap_chars: int = 500,
         prompt_char_limit: int = 32000,
         job_timeout: float = 900.0,
+        poll_request_timeout: float = 630.0,
         poll_interval: float = 1.0,
         checkpoint_dir: Optional[Union[str, os.PathLike]] = None,
         on_progress: Optional[ProgressCallback] = None,
@@ -278,6 +279,7 @@ class EvueditClient:
             overlap_chars=overlap_chars,
             prompt_char_limit=prompt_char_limit,
             job_timeout=job_timeout,
+            poll_request_timeout=poll_request_timeout,
             poll_interval=poll_interval,
             checkpoint_dir=checkpoint_dir,
             on_progress=on_progress,
@@ -426,9 +428,9 @@ class EvueditJob:
         self.id = snapshot["id"]
         self.module = snapshot.get("module")
 
-    def refresh(self) -> JsonObject:
+    def refresh(self, *, request_timeout: Optional[float] = None) -> JsonObject:
         self.snapshot = self.client._request(
-            "/v1/jobs/{}".format(quote(self.id, safe=""))
+            "/v1/jobs/{}".format(quote(self.id, safe="")), timeout=request_timeout
         ).json()
         return self.snapshot
 
@@ -439,10 +441,26 @@ class EvueditJob:
         return self.snapshot
 
     def wait(self, *, poll_interval: float = 1.0,
-             timeout: Optional[float] = None) -> JsonObject:
+             timeout: Optional[float] = None,
+             request_timeout: Optional[float] = None) -> JsonObject:
         started = time.monotonic()
         while True:
-            snapshot = self.refresh()
+            current_request_timeout = request_timeout
+            if timeout is not None:
+                remaining = timeout - (time.monotonic() - started)
+                if remaining <= 0:
+                    raise TimeoutError("timed out waiting for job {}".format(self.id))
+                if current_request_timeout is None or current_request_timeout > remaining:
+                    current_request_timeout = remaining
+            try:
+                snapshot = self.refresh(request_timeout=current_request_timeout)
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
+                if timeout is not None and time.monotonic() - started >= timeout:
+                    raise TimeoutError(
+                        "timed out waiting for job {} after status polling errors: {}".format(self.id, error)
+                    ) from error
+                time.sleep(max(0.5, poll_interval))
+                continue
             if snapshot.get("state") in _TERMINAL_STATES:
                 return snapshot
             if timeout is not None and time.monotonic() - started >= timeout:
