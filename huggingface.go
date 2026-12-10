@@ -31,6 +31,7 @@ type huggingFaceResponse struct {
 		Message struct {
 			Content string `json:"content"`
 		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage struct {
 		PromptTokens     int64 `json:"prompt_tokens"`
@@ -39,9 +40,8 @@ type huggingFaceResponse struct {
 	Error json.RawMessage `json:"error"`
 }
 
-// processByHuggingFace is deliberately a last-resort path. The fallback schema
-// is not sent during normal evuedit module selection, keeping routine OpenAI
-// requests small.
+// processByHuggingFace is deliberately a last-resort path for requests that do
+// not match an evuedit module.
 func processByHuggingFace(query, model, token, routerNote string, stdout io.Writer) error {
 	return processByHuggingFaceWithUsage(query, model, token, routerNote, stdout, nil)
 }
@@ -60,10 +60,10 @@ func processByHuggingFaceWithUsage(query, model, token, routerNote string, stdou
 	requestBody := huggingFaceRequest{
 		Model: model,
 		Messages: []huggingFaceMessage{
-			{Role: "system", Content: "You are the low-priority general assistant fallback for evuedit. No evuedit CLI module was suitable. Answer the user's request directly and concisely. Do not claim to have run commands or changed files."},
+			{Role: "system", Content: "You are the low-priority general assistant fallback for evuedit. No evuedit CLI module was suitable. Answer the user's request directly and preserve its requested output format. If JSON is requested, return one complete valid JSON value without Markdown or surrounding prose. Do not claim to have run commands or changed files."},
 			{Role: "user", Content: query},
 		},
-		MaxTokens:   512,
+		MaxTokens:   4096,
 		Temperature: 0.2,
 	}
 	body, err := json.Marshal(requestBody)
@@ -109,6 +109,9 @@ func processByHuggingFaceWithUsage(query, model, token, routerNote string, stdou
 	answer := strings.TrimSpace(result.Choices[0].Message.Content)
 	if answer == "" {
 		return errors.New("Hugging Face returned an empty completion")
+	}
+	if result.Choices[0].FinishReason == "length" {
+		return fmt.Errorf("Hugging Face fallback reached its %d-token output limit and returned an incomplete response; shorten the request or use a tool-backed workflow", requestBody.MaxTokens)
 	}
 	fmt.Fprintf(stdout, "Fallback tool: processByHuggingFace (model: %s)\n%s\n", model, answer)
 	return nil
