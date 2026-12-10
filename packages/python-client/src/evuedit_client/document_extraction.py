@@ -106,7 +106,11 @@ def extract_structured_pages(
                 raise RuntimeError("document extraction chunk {} failed: {}".format(
                     index, snapshot.get("error") or snapshot.get("state", "unknown error")
                 ))
-            parsed = _parse_chunk_response(_read_text_result(job.download_result(), output_name), index)
+            try:
+                chunk_response = _read_text_result(job.download_result(), output_name, job.id)
+            except ValueError as error:
+                raise ValueError("document extraction chunk {} job {}: {}".format(index, job.id, error)) from error
+            parsed = _parse_chunk_response(chunk_response, index)
             if checkpoint_file:
                 _write_checkpoint(checkpoint_file, parsed)
         else:
@@ -238,14 +242,30 @@ def _chunk_record(parts: Sequence[Mapping[str, Any]]) -> JsonObject:
     }
 
 
-def _read_text_result(archive_bytes: bytes, expected_name: str) -> str:
+def _read_text_result(archive_bytes: bytes, expected_name: str, job_id: Optional[str] = None) -> str:
     try:
         with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-            matches = [name for name in archive.namelist()
-                       if not name.endswith("/") and Path(name).name == expected_name]
-            if len(matches) != 1:
-                raise ValueError("result archive does not contain the expected extraction text file")
-            return archive.read(matches[0]).decode("utf-8")
+            files = [name for name in archive.namelist() if not name.endswith("/")]
+            matches = [name for name in files if Path(name).name == expected_name]
+            if len(matches) == 1:
+                result_name = matches[0]
+            elif len(matches) > 1:
+                raise ValueError("result archive contains multiple entries named {!r}: {}".format(
+                    expected_name, ", ".join(matches)
+                ))
+            else:
+                text_files = [name for name in files if Path(name).suffix.lower() == ".txt"]
+                if len(text_files) == 1:
+                    result_name = text_files[0]
+                else:
+                    job_label = " for job {}".format(job_id) if job_id else ""
+                    actual = ", ".join(files) if files else "<empty archive>"
+                    raise ValueError(
+                        "result archive{} has no {!r} entry and {} .txt entries; contains: {}".format(
+                            job_label, expected_name, len(text_files), actual
+                        )
+                    )
+            return archive.read(result_name).decode("utf-8")
     except (zipfile.BadZipFile, UnicodeDecodeError) as error:
         raise ValueError("could not read generated extraction result") from error
 
