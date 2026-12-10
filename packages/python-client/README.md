@@ -55,7 +55,7 @@ print(plan["output"])
 print(plan.get("steps", []))
 ```
 
-Use `agent="image"` for one agent or `agents=["image", "inference"]` for several. Omit both to let OpenAI choose.
+Use `agent="image"` for one agent or `agents=["image", "inference"]` for several. Omit both to let the configured Hugging Face `generate_text` inference capability select agents and tools. The server must have `HF_TOKEN` set and `generate_text` enabled in its inference registry. Planner requests do not execute suggested tools.
 
 ### Attribute a planner request to a client token
 
@@ -73,7 +73,7 @@ plan = admin.plan(
 )
 ```
 
-The server accepts `user_token` only over an admin-authenticated connection, validates that it is an active client token, attributes planner usage and session history to that client, and never forwards the token to OpenAI. Send it only from your trusted backend over HTTPS/WSS. Planner calls produce suggestions and do not consume the inference job allowance.
+The server accepts `user_token` only over an admin-authenticated connection, validates that it is an active client token, and attributes planner usage and session history to that client. Send it only from your trusted backend over HTTPS/WSS. Planner calls produce suggestions and do not consume the inference job allowance.
 
 ## Suggest caller-defined tools
 
@@ -102,7 +102,7 @@ suggestion = client.suggest_tools(
 print(suggestion["suggestions"])
 ```
 
-The server needs `OPENAI_API_KEY`. Keep provider credentials on the server.
+The server needs `HF_TOKEN` and an enabled `generate_text` capability for tool suggestions. Keep provider credentials on the server.
 
 ## Extract structured data from long documents
 
