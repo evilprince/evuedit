@@ -9,12 +9,17 @@ import os
 from pathlib import Path
 import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Union
+import uuid
 import zipfile
 
 
 JsonObject = Dict[str, Any]
 PageInput = Union[str, Mapping[str, Any]]
 ProgressCallback = Callable[[JsonObject], None]
+
+
+class _ChunkJSONError(ValueError):
+    """A chunk response was truncated or malformed JSON and can be retried smaller."""
 
 DEFAULT_PROMPT_CHAR_LIMIT = 32_000
 DEFAULT_CHUNK_CHAR_TARGET = 18_000
@@ -58,7 +63,7 @@ def extract_structured_pages(
     normalized_pages = _normalize_pages(pages)
     schema_text = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
     prefix = _prompt_prefix(schema_text)
-    suffix = "\n\nExtract only facts supported by this chunk. Use null for fields not established here."
+    suffix = "\n\nExtract only facts supported by this chunk. Omit unsupported fields rather than returning null."
     text_budget = prompt_char_limit - len(prefix) - len(suffix) - 64
     if text_budget < 1:
         raise ValueError("schema and extraction instructions exceed the server prompt character limit")
@@ -68,6 +73,7 @@ def extract_structured_pages(
         raise ValueError("pages contain no extractable text")
 
     checkpoint_path = _prepare_checkpoint_dir(checkpoint_dir) if checkpoint_dir is not None else None
+    run_id = uuid.uuid4().hex[:12]
     merged: JsonObject = {}
     evidence: List[JsonObject] = []
     conflicts: List[JsonObject] = []
@@ -78,46 +84,23 @@ def extract_structured_pages(
 
     for index, chunk in enumerate(chunks, start=1):
         chunk_text = chunk["text"]
-        prompt = prefix + "\n\nDocument pages:\n" + chunk_text + suffix
+        prompt = _chunk_prompt(prefix, suffix, chunk)
         if len(prompt) > prompt_char_limit:
             raise ValueError("generated chunk exceeds prompt_char_limit; lower chunk_char_target")
         digest = hashlib.sha256((schema_text + "\0" + prompt).encode("utf-8")).hexdigest()
         checkpoint_file = checkpoint_path / "chunk-{:04d}-{}.json".format(index, digest) if checkpoint_path else None
         parsed = _read_checkpoint(checkpoint_file) if checkpoint_file else None
-        job_id = None
+        job_ids: List[str] = []
 
         if parsed is None:
             _notify(on_progress, {"phase": "chunk_started", "chunk": index, "total": total,
                                   "pageStart": chunk["pageStart"], "pageEnd": chunk["pageEnd"]})
-            output_name = "document-chunk-{:04d}.txt".format(index)
-            job = client.submit_job("evuinference", options={
-                "capability": "generate_text",
-                "prompt": prompt,
-                "max_tokens": max_tokens,
-                "output": output_name,
-            })
-            job_id = job.id
-            try:
-                wait_options = {"poll_interval": poll_interval, "timeout": job_timeout}
-                if getattr(job, "client", None) is not None:
-                    wait_options["request_timeout"] = poll_request_timeout
-                snapshot = job.wait(**wait_options)
-            except TimeoutError:
-                try:
-                    job.cancel()
-                except Exception:
-                    pass
-                raise
-            if snapshot.get("state") != "succeeded":
-                raise RuntimeError("document extraction chunk {} failed: {}".format(
-                    index, snapshot.get("error") or snapshot.get("state", "unknown error")
-                ))
-            try:
-                chunk_response = _read_text_result(job.download_result(), output_name, job.id)
-            except ValueError as error:
-                raise ValueError("document extraction chunk {} job {}: {}".format(index, job.id, error)) from error
-            parsed = _parse_chunk_response(chunk_response, index,
-                                           chunk["pageStart"], chunk["pageEnd"])
+            parsed, job_ids = _run_chunk_with_recovery(
+                client, chunk, index, prefix, suffix, run_id,
+                max_tokens=max_tokens, job_timeout=job_timeout,
+                poll_request_timeout=poll_request_timeout,
+                poll_interval=poll_interval, on_progress=on_progress,
+            )
             if checkpoint_file:
                 _write_checkpoint(checkpoint_file, parsed)
         else:
@@ -126,6 +109,7 @@ def extract_structured_pages(
 
         chunk_evidence = parsed.get("evidence", [])
         warnings.extend(parsed.get("warnings", []))
+        conflicts.extend(parsed.get("conflicts", []))
         for item in chunk_evidence:
             key = _evidence_key(item)
             if key not in {_evidence_key(existing) for existing in evidence}:
@@ -134,25 +118,178 @@ def extract_structured_pages(
             if isinstance(path, str):
                 evidence_by_path.setdefault(path, []).append(item)
         _merge_values(merged, parsed["data"], "", conflicts, evidence_by_path, index)
+        job_info = ({"jobId": job_ids[0]} if len(job_ids) == 1 else
+                    {"jobIds": job_ids} if job_ids else {"cached": True})
         completed.append({
             "chunk": index,
             "pageStart": chunk["pageStart"],
             "pageEnd": chunk["pageEnd"],
-            **({"jobId": job_id} if job_id else {"cached": True}),
+            **job_info,
         })
         _notify(on_progress, {"phase": "chunk_completed", "chunk": index, "total": total,
                               "pageStart": chunk["pageStart"], "pageEnd": chunk["pageEnd"],
-                              **({"jobId": job_id} if job_id else {"cached": True})})
+                              **job_info})
 
+    missing_required = _missing_required_paths(schema, merged)
     return {
         "data": merged,
         "evidence": evidence,
         "conflicts": conflicts,
-        "needsReview": bool(conflicts or warnings),
+        "missingRequired": missing_required,
+        "needsReview": bool(conflicts or warnings or missing_required),
         "warnings": warnings,
         "chunks": completed,
         "schemaHash": hashlib.sha256(schema_text.encode("utf-8")).hexdigest(),
     }
+
+
+def _chunk_prompt(prefix: str, suffix: str, chunk: Mapping[str, Any]) -> str:
+    return "{}\n\nDocument pages {}-{} (source page labels are retained):\n{}{}".format(
+        prefix, chunk["pageStart"], chunk["pageEnd"], chunk["text"], suffix
+    )
+
+
+def _run_chunk_with_recovery(
+    client: Any,
+    chunk: Mapping[str, Any],
+    chunk_number: int,
+    prefix: str,
+    suffix: str,
+    run_id: str,
+    *,
+    max_tokens: int,
+    job_timeout: float,
+    poll_request_timeout: float,
+    poll_interval: float,
+    on_progress: Optional[ProgressCallback],
+    prompt_char_limit: int = DEFAULT_PROMPT_CHAR_LIMIT,
+    depth: int = 0,
+    branch: str = "",
+) -> tuple[JsonObject, List[str]]:
+    prompt = _chunk_prompt(prefix, suffix, chunk)
+    if len(prompt) > prompt_char_limit:
+        raise ValueError("retry chunk exceeds prompt_char_limit")
+    suffix_name = "-" + branch if branch else ""
+    output_name = "document-{}-chunk-{:04d}{}.txt".format(run_id, chunk_number, suffix_name)
+    job = client.submit_job("evuinference", options={
+        "capability": "generate_text",
+        "prompt": prompt,
+        "max_tokens": max_tokens,
+        "output": output_name,
+    })
+    try:
+        wait_options = {"poll_interval": poll_interval, "timeout": job_timeout}
+        if getattr(job, "client", None) is not None:
+            wait_options["request_timeout"] = poll_request_timeout
+        snapshot = job.wait(**wait_options)
+    except TimeoutError:
+        try:
+            job.cancel()
+        except Exception:
+            pass
+        raise
+    if snapshot.get("state") != "succeeded":
+        raise RuntimeError("document extraction chunk {} failed (job {}): {}".format(
+            chunk_number, job.id, snapshot.get("error") or snapshot.get("state", "unknown error")
+        ))
+    try:
+        response_text = _read_text_result(job.download_result(), output_name, job.id)
+        parsed = _parse_chunk_response(
+            response_text, chunk_number, chunk["pageStart"], chunk["pageEnd"]
+        )
+        return parsed, [job.id]
+    except _ChunkJSONError as error:
+        smaller = _split_chunk(chunk)
+        if depth >= 3 or smaller is None:
+            raise ValueError(
+                "chunk {} remained invalid JSON after {} adaptive split retries: {}".format(
+                    chunk_number, depth, error
+                )
+            ) from error
+        _notify(on_progress, {
+            "phase": "chunk_split_retry", "chunk": chunk_number, "depth": depth + 1,
+            "pageStart": chunk["pageStart"], "pageEnd": chunk["pageEnd"],
+            "reason": "model response was not complete JSON",
+        })
+        left, right = smaller
+        left_result, left_jobs = _run_chunk_with_recovery(
+            client, left, chunk_number, prefix, suffix, run_id,
+            max_tokens=max_tokens, job_timeout=job_timeout,
+            poll_request_timeout=poll_request_timeout, poll_interval=poll_interval,
+            on_progress=on_progress, prompt_char_limit=prompt_char_limit,
+            depth=depth + 1, branch=branch + "a",
+        )
+        right_result, right_jobs = _run_chunk_with_recovery(
+            client, right, chunk_number, prefix, suffix, run_id,
+            max_tokens=max_tokens, job_timeout=job_timeout,
+            poll_request_timeout=poll_request_timeout, poll_interval=poll_interval,
+            on_progress=on_progress, prompt_char_limit=prompt_char_limit,
+            depth=depth + 1, branch=branch + "b",
+        )
+        return _combine_chunk_results([left_result, right_result], chunk_number), left_jobs + right_jobs
+
+
+def _split_chunk(chunk: Mapping[str, Any]) -> Optional[tuple[JsonObject, JsonObject]]:
+    text = chunk["text"]
+    if len(text) < 2_000:
+        return None
+    midpoint = len(text) // 2
+    low = len(text) // 4
+    high = (len(text) * 3) // 4
+    page_boundaries = [
+        boundary for boundary in (
+            text.rfind("\n\nPage ", low, midpoint),
+            text.find("\n\nPage ", midpoint, high),
+        ) if boundary > low
+    ]
+    if page_boundaries:
+        cut = min(page_boundaries, key=lambda boundary: abs(boundary - midpoint))
+    else:
+        cut = text.rfind(" ", low, midpoint)
+        if cut <= low:
+            cut = midpoint
+    left_text, right_text = text[:cut].strip(), text[cut:].strip()
+    if not left_text or not right_text:
+        return None
+    common = {"pageStart": chunk["pageStart"], "pageEnd": chunk["pageEnd"]}
+    return ({**common, "text": left_text}, {**common, "text": right_text})
+
+
+def _combine_chunk_results(parts: Sequence[Mapping[str, Any]], chunk_number: int) -> JsonObject:
+    evidence = []
+    warnings = []
+    conflicts = []
+    evidence_by_path: Dict[str, List[JsonObject]] = {}
+    for part in parts:
+        warnings.extend(part.get("warnings", []))
+        for item in part.get("evidence", []):
+            evidence.append(item)
+            evidence_by_path.setdefault(item["path"], []).append(item)
+    data: JsonObject = {}
+    for part in parts:
+        conflicts.extend(part.get("conflicts", []))
+        _merge_values(data, part["data"], "", conflicts, evidence_by_path, chunk_number)
+    return {"data": data, "evidence": evidence, "warnings": warnings, "conflicts": conflicts}
+
+
+def _missing_required_paths(schema: Mapping[str, Any], value: Any, path: str = "") -> List[str]:
+    missing = []
+    if isinstance(value, Mapping):
+        properties = schema.get("properties", {})
+        if isinstance(properties, Mapping):
+            required = schema.get("required", [])
+            if isinstance(required, list):
+                for key in required:
+                    if isinstance(key, str) and key not in value:
+                        missing.append(path + "/" + key.replace("~", "~0").replace("/", "~1"))
+            for key, child_schema in properties.items():
+                if key in value and isinstance(child_schema, Mapping):
+                    child_path = path + "/" + str(key).replace("~", "~0").replace("/", "~1")
+                    missing.extend(_missing_required_paths(child_schema, value[key], child_path))
+    elif isinstance(value, list) and isinstance(schema.get("items"), Mapping):
+        for index, item in enumerate(value):
+            missing.extend(_missing_required_paths(schema["items"], item, path + "/" + str(index)))
+    return missing
 
 
 def _normalize_pages(pages: Sequence[PageInput]) -> List[JsonObject]:
@@ -184,11 +321,12 @@ def _prompt_prefix(schema_text: str) -> str:
     return (
         "Extract facts from the supplied document pages for structured data entry.\n"
         "The complete JSON Schema is included below. Return exactly one JSON object with "
-        "keys `data` and `evidence`. `data` must match the schema; use null for values not "
-        "supported by these pages. Do not infer missing values. `evidence` must be an array "
-        "of objects with `path` (JSON Pointer into data), `page` (page number), and `quote` "
-        "(short exact supporting text). `page` must be a JSON integer. Return JSON only, "
-        "without markdown fences.\n\n"
+        "keys `data` and `evidence`. `data` may be a partial object: include only values "
+        "supported by this chunk and omit unknown fields instead of filling them with null. "
+        "Do not repeat the schema or invent missing values. Keep arrays limited to items "
+        "supported by these pages. `evidence` must contain concise objects with `path` "
+        "(JSON Pointer into data), `page` (integer page number), and `quote` (short exact "
+        "supporting text); cite returned values only. Return JSON only, without markdown fences.\n\n"
         "Complete extraction schema:\n" + schema_text
     )
 
@@ -289,7 +427,7 @@ def _parse_chunk_response(text: str, chunk_number: int,
     try:
         result = json.loads(value)
     except json.JSONDecodeError as error:
-        raise ValueError("chunk {} returned invalid JSON: {}".format(chunk_number, error)) from error
+        raise _ChunkJSONError("chunk {} returned invalid JSON: {}".format(chunk_number, error)) from error
     if not isinstance(result, dict) or not isinstance(result.get("data"), dict):
         raise ValueError("chunk {} must return an object with object-valued data".format(chunk_number))
     evidence = result.get("evidence", [])
