@@ -119,3 +119,23 @@ func plannerAgentModules(agent string, available []plannerModule) []string {
 	}
 	return result
 }
+
+func TestPlannerKnowsDamageModule(t *testing.T) {
+	if got := plannerAgentForModule("evudamage"); got != "damage" {
+		t.Fatalf("agent for evudamage = %q, want damage", got)
+	}
+	tools, err := loadPlannerTools("evudamage")
+	if err != nil || len(tools) != 1 || tools[0].Name != "detect_vehicle_damage" {
+		t.Fatalf("loadPlannerTools(evudamage) = %v, %v", tools, err)
+	}
+	var out strings.Builder
+	call := plannerOutput{Name: "detect_vehicle_damage", Arguments: `{"file":"/tmp/car.jpg","input_dir":null,"output":"car1","conf":0.2}`}
+	if err := printSuggestion(&out, call); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Suggested agent: damage", "Suggested module: evudamage", "evuedit --module evudamage --conf '0.2' --file '/tmp/car.jpg' --output 'car1'"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("suggestion missing %q:\n%s", want, out.String())
+		}
+	}
+}

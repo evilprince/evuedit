@@ -37,6 +37,7 @@ var plannerModules = []plannerModule{
 	{Name: "evumotion", Description: "Create a short animated portrait video from a still image, headline, and motion template."},
 	{Name: "evuads", Description: "Generate image assets for Google Ads campaign types, with optional logo assets."},
 	{Name: "evumarketing", Description: "Use Google's Google Ads API to list accounts, query metrics, and validate asset mutations with explicit approval."},
+	{Name: "evudamage", Description: "Detect visible vehicle body damage (dent, scratch, crack, shattered glass, broken lamp, flat tire) in car photos and write a colour-coded annotated image plus a JSON report; one photo or a folder. Results are assistive and need human review."},
 	{Name: "evuinference", Description: "Use enabled inference capabilities for image generation or long-form text generation. Task/input contracts and limits are server-configured; provider, model, endpoints, and credentials stay server-side."},
 }
 
@@ -50,6 +51,7 @@ var plannerAgents = []plannerAgent{
 	{Name: "image", Description: "Edit, compose, resize, and prepare image assets.", Modules: []string{"evufilters", "evubgrm", "evuthumb", "evuads"}},
 	{Name: "video", Description: "Create animated videos and apply video color presets.", Modules: []string{"preset", "evumotion"}},
 	{Name: "inference", Description: "Generate image assets or long-form text using enabled, server-configured inference models and capabilities; can augment image or video workflows.", Modules: []string{"evuinference"}},
+	{Name: "damage", Description: "Inspect vehicle photos for visible body damage and produce annotated images and reports.", Modules: []string{"evudamage"}},
 	{Name: "evumarketing", Description: "Manage Google Ads accounts and reporting through Google's API, with validation and approval before asset mutations.", Modules: []string{"evumarketing"}},
 }
 
@@ -243,8 +245,8 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	suggestToolsPath := fs.String("suggest-tools", "", "Suggest a function call using only the caller-supplied tools in this JSON file")
 	agentDescription := fs.String("agent-description", "", "Description of the external agent for --suggest-tools")
 	modules := fs.String("module", "", "Comma-separated modules to consider (default: all modules)")
-	agentName := fs.String("agent", "", "Use one agent directly (image, video, inference, or evumarketing), skipping module routing")
-	agentsArg := fs.String("agents", "", "Use one or more agents (comma-separated: image,video,inference,evumarketing), skipping module routing")
+	agentName := fs.String("agent", "", "Use one agent directly (image, video, inference, damage, or evumarketing), skipping module routing")
+	agentsArg := fs.String("agents", "", "Use one or more agents (comma-separated: image,video,inference,damage,evumarketing), skipping module routing")
 	sessionName := fs.String("session", "", "Continue a named local conversation session")
 	model := fs.String("model", "", "OpenAI model (default: OPENAI_MODEL or gpt-6.1-terra)")
 	hfModel := fs.String("hf-model", "", "Hugging Face fallback model (default: HF_MODEL or openai/gpt-oss-120b:cheapest)")
@@ -504,7 +506,7 @@ func modulesForPlannerAgents(agentNames []string, allowed []plannerModule) ([]pl
 			}
 		}
 		if selected == nil {
-			return nil, fmt.Errorf("unknown agent %q; available agents: image, video, inference, evumarketing", agentName)
+			return nil, fmt.Errorf("unknown agent %q; available agents: image, video, inference, damage, evumarketing", agentName)
 		}
 		for _, module := range selected.Modules {
 			agentSet[module] = true
@@ -575,6 +577,9 @@ func plannerAgentDescriptions(modules []plannerModule) string {
 func plannerAgentForModule(module string) string {
 	if module == "evuinference" {
 		return "inference"
+	}
+	if module == "evudamage" {
+		return "damage"
 	}
 	return agentForWorkflowModule(module)
 }
@@ -1096,9 +1101,9 @@ func printSuggestion(w io.Writer, call plannerOutput) error {
 		return fmt.Errorf("decode arguments for %s: %w", call.Name, err)
 	}
 	module := ""
-	for _, candidate := range []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads", "evumarketing", "evuinference"} {
+	for _, candidate := range []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads", "evumarketing", "evudamage", "evuinference"} {
 		isInferenceTool := candidate == "evuinference" && (strings.Contains(call.Name, "generate_image") || strings.Contains(call.Name, "generate_text"))
-		if isInferenceTool || candidate != "evuinference" && strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads", "evumarketing": "google_marketing"}[candidate]) {
+		if isInferenceTool || candidate != "evuinference" && strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads", "evumarketing": "google_marketing", "evudamage": "detect_vehicle_damage"}[candidate]) {
 			module = candidate
 			break
 		}

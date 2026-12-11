@@ -47,4 +47,4 @@ evuedit --module evudamage --input-dir ./inspection-photos --conf 0.4
 
 ## Accuracy notes
 
-The model's author reports strong results for shattered glass and flat tires, and weaker results for dents (recall about 0.52) and cracks (mAP50 about 0.62), measured on its own test split. Validate on your own photos before depending on it. The function schema for planners is in [`tools/evudamage/tools.json`](../../tools/evudamage/tools.json); `evuai`, server jobs, and workflows do not include this module yet.
+The model's author reports strong results for shattered glass and flat tires, and weaker results for dents (recall about 0.52) and cracks (mAP50 about 0.62), measured on its own test split. Validate on your own photos before depending on it. The function schema for planners is in [`tools/evudamage/tools.json`](../../tools/evudamage/tools.json); The `evuai` planner includes this module under the `damage` agent (for example `evuai --agent damage "check ./car.jpg for damage"`); it prints the `evuedit --module evudamage ...` command and never runs it. Server jobs and workflows do not include this module yet.
