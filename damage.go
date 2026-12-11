@@ -31,7 +31,10 @@ func (damageTool) Description() string {
 type damageDetection struct {
 	Class      string     `json:"class"`
 	Confidence float64    `json:"confidence"`
-	BBox       [4]float64 `json:"bbox"` // x1, y1, x2, y2 in source-image pixels
+	BBox       [4]float64 `json:"bbox"`                  // x1, y1, x2, y2 in source-image pixels
+	ID         int        `json:"id,omitempty"`          // serial number drawn on the annotated image
+	AreaPct    float64    `json:"areaPercent,omitempty"` // share of the photo the box covers
+	Size       string     `json:"size,omitempty"`        // small / medium / large, by area only
 }
 
 type damageRunnerImage struct {
