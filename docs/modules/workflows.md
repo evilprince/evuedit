@@ -107,16 +107,18 @@ const job = await client.submitWorkflow({
 
 const result = await job.wait();
 if (result.state !== 'succeeded') throw new Error(result.error ?? result.state);
-console.log(result.resultFiles, result.resultUrls);
+const response = await job.getResponse();
+console.log(response.answer);
+for (const output of response.files) console.log(output.name, output.url);
 ```
 
-The final step's output is returned as the job result. Intermediate assets are temporary and removed after the next step completes. If a step fails, the workflow stops and the job reports that step's failure. Cancellation uses the regular job API. With Bunny CDN configured, a final image may be published as a CDN URL; video outputs remain available through the job result download.
+The final step's output is returned in the one-time JSON response. Intermediate assets are temporary and removed after the next step completes. If a step fails, the workflow stops and the job reports that step's failure. Cancellation uses the regular job API. With Bunny CDN configured, a final image is published as a CDN URL; video outputs use authenticated server file URLs.
 
 ## Job progress and validation
 
 Workflow submission uses `POST /v1/jobs` with multipart fields `module=workflow`, `options={"steps":[...]}`, and one input upload named `file`. Each workflow has 2–5 steps. The server rejects unsupported modules, incorrect agent/module pairs, incompatible media types, invalid step order, unexpected arguments, invalid argument types/enums/ranges, arbitrary file paths, extra uploads, and server-managed output paths.
 
-The job's `module` is `workflow`. Its WebSocket event stream includes `step_started`, `step_succeeded`, and `step_failed` events with `stepIndex`, `stepId`, `agent`, and `module`. Standard job status, cancellation, result download, retention, and CDN behavior apply. Workflow jobs run sequentially in the existing bounded server queue.
+The job's `module` is `workflow`. Its WebSocket event stream includes `step_started`, `step_succeeded`, and `step_failed` events with `stepIndex`, `stepId`, `agent`, and `module`. Standard job status, cancellation, JSON response, file retention, and CDN behavior apply. Workflow jobs run sequentially in the existing bounded server queue.
 
 ## Run the tests
 

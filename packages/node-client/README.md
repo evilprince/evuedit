@@ -1,6 +1,6 @@
 # @evaevilp/evuedit-client
 
-Node.js client for the evuedit processing server. It submits media over HTTP, tracks jobs over WebSockets, supports polling and cancellation, and downloads result ZIP files.
+Node.js client for the evuedit processing server. It submits media over HTTP, tracks jobs over WebSockets, supports polling and cancellation, retrieves one-time JSON job responses, and downloads individual result files.
 
 Requires Node.js 20 or newer.
 
@@ -234,12 +234,15 @@ const snapshot = await job.wait({ pollInterval: 1000, timeout: 10 * 60 * 1000 })
 if (snapshot.state !== 'succeeded') {
   throw new Error(snapshot.error ?? `Job ended as ${snapshot.state}`);
 }
-if (snapshot.resultUrls) console.log(snapshot.resultUrls);
+const response = await job.getResponse();
+console.log(response.answer);
+console.log(response.rawData);
+for (const output of response.files) console.log(output.name, output.url);
 ```
 
-When Bunny publishing is configured on the server, `resultUrls` maps generated image filenames to their public CDN URLs. Without Bunny settings, jobs continue to return local result files and the ZIP endpoint as before.
+Use `getResponse()` after job completion to retrieve one JSON response containing a readable `answer`, `rawData`, and output `files`. It is available for one minute and is consumed by its first successful retrieval. Bunny-enabled image files link directly to Bunny; other generated files use authenticated URLs on the server host.
 
-`wait()` accepts an optional `AbortSignal`, as do job submission and result download:
+`wait()` accepts an optional `AbortSignal`, as do job submission and response/file retrieval:
 
 ```js
 const controller = new AbortController();
@@ -261,13 +264,17 @@ const snapshot = await job.cancel();
 console.log(snapshot.state, snapshot.cancelRequested);
 ```
 
-## Download results
+## Read the response and download files
 
-Successful jobs provide a ZIP archive containing their generated files. `downloadResult()` returns a `Buffer`; set `outputPath` to write the archive to disk and receive that path back:
+`getResponse()` returns the one-time JSON response. `downloadResult()` is retained as an alias and returns the same object; with `outputPath`, it saves JSON instead:
 
 ```js
-const zipPath = await job.downloadResult({ outputPath: './dish-results.zip' });
-console.log(`Saved ${zipPath}`);
+const response = await job.getResponse();
+console.log(response.answer);
+console.log(response.rawData);
+for (const output of response.files) console.log(output.name, output.url);
+
+await job.downloadFile(response.files[0].name, { outputPath: `./${response.files[0].name}` });
 ```
 
 ## Errors
@@ -305,7 +312,9 @@ try {
 - `job.watch({ after?, reconnect?, maxReconnectDelay? })` — listen to WebSocket events, reconnecting and replaying from the supplied event ID.
 - `job.wait({ pollInterval?, timeout?, signal? })` — poll until a terminal job state.
 - `job.cancel()` — request cancellation.
-- `job.downloadResult({ outputPath?, signal? })` — return the result ZIP as a `Buffer` or save it and return the path.
+- `job.getResponse({ signal? })` — retrieve the one-time JSON response with readable answer, raw data, and file links.
+- `job.downloadResult({ outputPath?, signal? })` — alias for `getResponse()`; optionally save that JSON to disk.
+- `job.downloadFile(fileName, { outputPath?, signal? })` — download one output file as a `Buffer` or save it and return the path.
 
 Core methods also support an optional Node-style callback. Promise usage is recommended:
 

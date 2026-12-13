@@ -298,7 +298,12 @@ func (tool inferenceTool) runText(parent context.Context, capability inferenceCa
 		return fmt.Errorf("close output file: %w", err)
 	}
 	fmt.Fprintf(stdout, "Generated text: %s\nInference completed: capability=%s provider=%s model=%s duration=%s %s request_id=%s\n", outputPath, capability.Name, result.Provider, result.Model, duration.Round(time.Millisecond), inferenceCostLabel(result.EstimatedUSD), result.RequestID)
-	return nil
+	rawData := parseRawOutput(result.Text)
+	return json.NewEncoder(stdout).Encode(map[string]any{
+		"answer":     humanReadableOutput(rawData, result.Text),
+		"rawData":    rawData,
+		"outputPath": outputPath,
+	})
 }
 
 func loadInferenceRegistry() (inferenceRegistry, error) {

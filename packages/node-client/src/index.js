@@ -182,6 +182,16 @@ export class EvueditJob {
     const promise = this.client._downloadResult(this.id, options);
     return withCallback(promise, callback);
   }
+
+  getResponse(options = {}, callback) {
+    const promise = this.client._getJobResponse(this.id, options);
+    return withCallback(promise, callback);
+  }
+
+  downloadFile(fileName, options = {}, callback) {
+    const promise = this.client._downloadFile(this.id, fileName, options);
+    return withCallback(promise, callback);
+  }
 }
 
 export class EvueditClient {
@@ -418,6 +428,16 @@ export class EvueditClient {
     return this.submitJob({ module: 'workflow', options: { steps }, files, signal }, callback);
   }
 
+  getResponse(jobId, options = {}, callback) {
+    if (typeof jobId !== 'string' || !jobId.trim()) throw new TypeError('jobId is required');
+    return withCallback(this._getJobResponse(jobId, options), callback);
+  }
+
+  downloadFile(jobId, fileName, options = {}, callback) {
+    if (typeof jobId !== 'string' || !jobId.trim()) throw new TypeError('jobId is required');
+    return withCallback(this._downloadFile(jobId, fileName, options), callback);
+  }
+
   async _submitJob({ module, options, files, signal }) {
     if (!module) throw new TypeError('module is required');
     const form = new FormData();
@@ -501,8 +521,22 @@ export class EvueditClient {
     return data;
   }
 
+  async _getJobResponse(jobId, { signal } = {}) {
+    return this._request(`/v1/jobs/${encodeURIComponent(jobId)}/response`, { signal });
+  }
+
   async _downloadResult(jobId, { outputPath, signal } = {}) {
-    const response = await this.fetch(new URL(`/v1/jobs/${encodeURIComponent(jobId)}/result`, this.baseURL), {
+    const result = await this._getJobResponse(jobId, { signal });
+    if (outputPath) {
+      await writeFile(outputPath, `${JSON.stringify(result, null, 2)}\n`);
+      return outputPath;
+    }
+    return result;
+  }
+
+  async _downloadFile(jobId, fileName, { outputPath, signal } = {}) {
+    if (typeof fileName !== 'string' || !fileName.trim()) throw new TypeError('fileName is required');
+    const response = await this.fetch(new URL(`/v1/jobs/${encodeURIComponent(jobId)}/files/${encodeURIComponent(fileName)}`, this.baseURL), {
       headers: { Authorization: `Bearer ${this.token}` },
       signal
     });

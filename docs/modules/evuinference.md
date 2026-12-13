@@ -38,7 +38,7 @@ const job = await client.submitJob({
 });
 ```
 
-`max_tokens` must be between 1 and 8,192. The result is a text file in the job ZIP; text output is not uploaded to the image CDN.
+`max_tokens` must be between 1 and 8,192. The job response returns the generated text inline as `rawData` and provides a readable `answer`; the file is also available through its file URL. The local CLI prints a JSON response with `answer`, `rawData`, and `outputPath`. Text output is not uploaded to the image CDN.
 
 ## Server configuration
 

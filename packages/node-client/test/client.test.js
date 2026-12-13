@@ -165,6 +165,38 @@ test('submitWorkflow requires every step to name a matching agent and ordered in
   assert.throws(() => client.submitWorkflow({ steps, files: { file: './product.jpg', logo: './logo.png' } }), /only the initial files.file upload/);
 });
 
+test('job response is JSON and output files download individually with bearer auth', async () => {
+  const calls = [];
+  const client = new EvueditClient({
+    baseURL: 'https://evuedit.example',
+    token: 'test-token',
+    fetchImpl: async (url, options) => {
+      calls.push({ url: String(url), options });
+      if (String(url).endsWith('/response')) {
+        return new Response(JSON.stringify({
+          jobId: 'job-42',
+          answer: 'Extraction complete',
+          rawData: { data: { case_number: 'CASE-42' } },
+          files: [{ name: 'output.txt', url: 'https://evuedit.example/v1/jobs/job-42/files/output.txt', mediaType: 'text/plain', size: 20 }],
+          expiresAt: '2026-12-13T12:01:00Z'
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(Buffer.from('file contents'), { status: 200 });
+    }
+  });
+
+  const response = await client.getResponse('job-42');
+  assert.equal(response.answer, 'Extraction complete');
+  assert.deepEqual(response.rawData.data, { case_number: 'CASE-42' });
+  assert.equal(calls[0].url, 'https://evuedit.example/v1/jobs/job-42/response');
+  assert.equal(calls[0].options.headers.Authorization, 'Bearer test-token');
+
+  const file = await client.downloadFile('job-42', 'output.txt');
+  assert.equal(file.toString(), 'file contents');
+  assert.equal(calls[1].url, 'https://evuedit.example/v1/jobs/job-42/files/output.txt');
+  assert.equal(calls[1].options.headers.Authorization, 'Bearer test-token');
+});
+
 test('plan abort closes the WebSocket and rejects the request', async (t) => {
   let received;
   let disconnected;

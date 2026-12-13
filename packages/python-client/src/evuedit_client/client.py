@@ -376,10 +376,32 @@ class EvueditClient:
             clean_steps.append(dict(step))
         return self.submit_job("workflow", {"steps": clean_steps}, files, timeout=timeout)
 
+    def get_response(self, job_id: str, *, timeout: Optional[float] = None) -> JsonObject:
+        """Retrieve the job's one-time JSON response (available for one minute)."""
+        response = self._request("/v1/jobs/{}/response".format(quote(job_id, safe="")),
+                                 timeout=timeout or self.timeout)
+        return response.json()
+
     def _download_result(self, job_id: str, output_path: Optional[Union[str, os.PathLike]] = None,
-                         timeout: Optional[float] = None) -> Union[bytes, str]:
-        response = self._request("/v1/jobs/{}/result".format(quote(job_id, safe="")),
-                                 timeout=timeout or self.timeout, stream=True)
+                         timeout: Optional[float] = None) -> Union[JsonObject, str]:
+        result = self.get_response(job_id, timeout=timeout)
+        if output_path is None:
+            return result
+        target = Path(output_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return str(target)
+
+    def download_file(self, job_id: str, file_name: str,
+                      output_path: Optional[Union[str, os.PathLike]] = None,
+                      timeout: Optional[float] = None) -> Union[bytes, str]:
+        if not isinstance(file_name, str) or not file_name.strip():
+            raise TypeError("file_name is required")
+        response = self._request(
+            "/v1/jobs/{}/files/{}".format(quote(job_id, safe=""), quote(file_name, safe="")),
+            timeout=timeout or self.timeout,
+            stream=True,
+        )
         if output_path is None:
             return response.content
         target = Path(output_path)
@@ -473,8 +495,16 @@ class EvueditJob:
                                   reconnect=reconnect, max_reconnect_delay=max_reconnect_delay)
 
     def download_result(self, output_path: Optional[Union[str, os.PathLike]] = None,
-                        timeout: Optional[float] = None) -> Union[bytes, str]:
+                        timeout: Optional[float] = None) -> Union[JsonObject, str]:
         return self.client._download_result(self.id, output_path, timeout)
+
+    def get_response(self, *, timeout: Optional[float] = None) -> JsonObject:
+        return self.client.get_response(self.id, timeout=timeout)
+
+    def download_file(self, file_name: str,
+                      output_path: Optional[Union[str, os.PathLike]] = None,
+                      timeout: Optional[float] = None) -> Union[bytes, str]:
+        return self.client.download_file(self.id, file_name, output_path, timeout)
 
 
 class EvueditEventStream(Iterator[JsonObject]):

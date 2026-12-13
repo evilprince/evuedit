@@ -1,6 +1,6 @@
 # Evuedit Python client
 
-Synchronous Python client for the Evuedit processing server. It supports authenticated job submission, planner and suggestion WebSockets, status and progress tracking, cancellation, result downloads, capabilities, and admin token/statistics APIs.
+Synchronous Python client for the Evuedit processing server. It supports authenticated job submission, planner and suggestion WebSockets, status and progress tracking, cancellation, JSON job responses and file downloads, capabilities, and admin token/statistics APIs.
 
 Created by **evaevilp** ( [shubham.iit17@gmail.com](mailto:shubham.iit17@gmail.com) ).
 
@@ -151,11 +151,14 @@ result = job.wait(poll_interval=1, timeout=600)
 if result["state"] != "succeeded":
     raise RuntimeError(result.get("error") or "job ended as " + result["state"])
 
-if result.get("resultUrls"):
-    print(result["resultUrls"])
-else:
-    print(job.download_result("./dish-results.zip"))
+response = job.get_response()
+print(response["answer"])
+print(response["rawData"])
+for output in response["files"]:
+    print(output["name"], output["url"])
 ```
+
+The one-time response is available for one minute after completion. Use `job.get_response()` (or `job.download_result()`, which now returns the same JSON object) to read it. `job.download_file(name, output_path)` downloads an output through the authenticated server route. Bunny-enabled image outputs link directly to Bunny; other outputs link to the server host. After fetching the JSON once, the response is consumed, so read `answer` and `rawData` from that object.
 
 Uploads can be filesystem paths, `{"path": ..., "filename": ...}` mappings, `{"data": bytes, "filename": ...}` mappings, or `(bytes, filename)` pairs. Modules without file input, such as `evuinference`, can omit `files`.
 
@@ -207,6 +210,6 @@ Client tokens default to 100 inference jobs per UTC day and can be configured fr
 
 - `health()`, `capabilities()`, `plan(...)`, `suggest_tools(...)`, `extract_structured_pages(...)`
 - `submit_job(...)`, `submit_workflow(...)`
-- `job.refresh()`, `job.wait(...)`, `job.watch(...)`, `job.cancel()`, `job.download_result(...)`
+- `job.refresh()`, `job.wait(...)`, `job.watch(...)`, `job.cancel()`, `job.get_response()`, `job.download_result(...)`, `job.download_file(...)`
 - `stats()`, `token_stats(...)`, `create_token(...)`, `set_token_inference_limit(...)`, `list_tokens()`, `revoke_token(...)` (admin token required)
 - Errors returned by the server raise `EvueditAPIError`, with `status`, `code`, and `body` attributes when available.

@@ -152,6 +152,25 @@ export interface JobSnapshot {
   resultUrls?: Record<string, string>;
 }
 
+export interface JobResponseFile {
+  name: string;
+  /** Bunny CDN URL when configured; otherwise an authenticated server download URL. */
+  url: string;
+  mediaType: string;
+  size: number;
+}
+
+export interface JobResponse {
+  jobId: string;
+  /** Human-readable answer or generated-file links. */
+  answer: string;
+  /** Parsed JSON when the output is JSON, raw text otherwise, or file metadata for media outputs. */
+  rawData: unknown;
+  files: JobResponseFile[];
+  /** The response is one-time and expires at this time, at most one minute after job completion. */
+  expiresAt: string;
+}
+
 export interface JobEvent {
   id: number;
   jobId: string;
@@ -182,6 +201,10 @@ export interface DownloadOptions {
   signal?: AbortSignal;
 }
 
+export interface ResponseOptions {
+  signal?: AbortSignal;
+}
+
 export type NodeCallback<T> = (error: Error | null, value?: T) => void;
 
 export class EvueditAPIError extends Error {
@@ -206,7 +229,9 @@ export class EvueditJob {
   cancel(callback?: NodeCallback<JobSnapshot>): Promise<JobSnapshot> | void;
   watch(options?: WatchOptions): EvueditEventStream;
   wait(options?: WaitOptions, callback?: NodeCallback<JobSnapshot>): Promise<JobSnapshot> | void;
-  downloadResult(options?: DownloadOptions, callback?: NodeCallback<Buffer | string>): Promise<Buffer | string> | void;
+  getResponse(options?: ResponseOptions, callback?: NodeCallback<JobResponse>): Promise<JobResponse> | void;
+  downloadResult(options?: DownloadOptions, callback?: NodeCallback<JobResponse | string>): Promise<JobResponse | string> | void;
+  downloadFile(fileName: string, options?: DownloadOptions, callback?: NodeCallback<Buffer | string>): Promise<Buffer | string> | void;
 }
 
 export class EvueditClient {
@@ -224,4 +249,6 @@ export class EvueditClient {
   suggestTools(options: SuggestToolsOptions, callback?: NodeCallback<SuggestToolsResult>): Promise<SuggestToolsResult> | void;
   submitJob(options: SubmitJobOptions, callback?: NodeCallback<EvueditJob>): Promise<EvueditJob> | void;
   submitWorkflow(options: SubmitWorkflowOptions, callback?: NodeCallback<EvueditJob>): Promise<EvueditJob> | void;
+  getResponse(jobId: string, options?: ResponseOptions, callback?: NodeCallback<JobResponse>): Promise<JobResponse> | void;
+  downloadFile(jobId: string, fileName: string, options?: DownloadOptions, callback?: NodeCallback<Buffer | string>): Promise<Buffer | string> | void;
 }

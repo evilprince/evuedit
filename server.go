@@ -1,7 +1,6 @@
 package main
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -14,6 +13,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -34,6 +34,8 @@ const (
 	defaultMaxUpload           = int64(1024 * 1024 * 1024)
 	defaultInferenceDailyLimit = 100
 	jobRetention               = 24 * time.Hour
+	jobResponseRetention       = time.Minute
+	maxInlineResponseBytes     = 8 << 20
 )
 
 type serverOptions struct {
@@ -160,6 +162,22 @@ type jobView struct {
 	ResultURLs      map[string]string `json:"resultUrls,omitempty"`
 }
 
+type jobResponse struct {
+	JobID      string            `json:"jobId"`
+	Answer     string            `json:"answer"`
+	RawData    any               `json:"rawData"`
+	Files      []jobResponseFile `json:"files"`
+	ExpiresAt  time.Time         `json:"expiresAt"`
+	inlineText bool              `json:"-"`
+}
+
+type jobResponseFile struct {
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	MediaType string `json:"mediaType"`
+	Size      int64  `json:"size"`
+}
+
 type serverJob struct {
 	mu              sync.Mutex
 	id              string
@@ -173,6 +191,8 @@ type serverJob struct {
 	errMessage      string
 	resultFiles     []string
 	resultURLs      map[string]string
+	response        *jobResponse
+	responseExpires time.Time
 	workspace       string
 	ctx             context.Context
 	cancel          context.CancelFunc
@@ -293,6 +313,33 @@ func (j *serverJob) setResultURLs(urls map[string]string) {
 	j.mu.Lock()
 	j.resultURLs = cloneStringMap(urls)
 	j.mu.Unlock()
+}
+
+func (j *serverJob) setResponse(response jobResponse, expires time.Time) {
+	j.mu.Lock()
+	j.response = &response
+	j.responseExpires = expires
+	j.mu.Unlock()
+	time.AfterFunc(time.Until(expires), func() {
+		j.mu.Lock()
+		if !time.Now().Before(j.responseExpires) {
+			j.response = nil
+		}
+		j.mu.Unlock()
+	})
+}
+
+func (j *serverJob) takeResponse(now time.Time) (*jobResponse, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.response == nil || !now.Before(j.responseExpires) {
+		j.response = nil
+		return nil, false
+	}
+	response := *j.response
+	response.ExpiresAt = j.responseExpires
+	j.response = nil
+	return &response, true
 }
 
 func cloneStringMap(values map[string]string) map[string]string {
@@ -1341,6 +1388,19 @@ func (s *jobService) routeJob(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if len(parts) == 5 && parts[3] == "files" {
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+			return
+		}
+		name, err := url.PathUnescape(parts[4])
+		if err != nil {
+			writeAPIError(w, http.StatusBadRequest, "invalid_filename", "file name is invalid")
+			return
+		}
+		s.writeJobFile(w, r, job, name)
+		return
+	}
 	if len(parts) != 4 {
 		writeAPIError(w, http.StatusNotFound, "not_found", "route not found")
 		return
@@ -1357,7 +1417,13 @@ func (s *jobService) routeJob(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
 			return
 		}
-		s.writeResult(w, job)
+		s.writeJobResponse(w, r, job)
+	case "response":
+		if r.Method != http.MethodGet {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+			return
+		}
+		s.writeJobResponse(w, r, job)
 	default:
 		writeAPIError(w, http.StatusNotFound, "not_found", "route not found")
 	}
@@ -1439,40 +1505,190 @@ func writeWebSocketEvent(ctx context.Context, connection *websocket.Conn, event 
 	return connection.Write(writeCtx, websocket.MessageText, data)
 }
 
-func (s *jobService) writeResult(w http.ResponseWriter, job *serverJob) {
+func (s *jobService) writeJobResponse(w http.ResponseWriter, r *http.Request, job *serverJob) {
 	view := job.snapshot()
 	if view.State != "succeeded" {
 		writeAPIError(w, http.StatusConflict, "result_not_ready", "job has not completed successfully")
 		return
 	}
-	if len(view.ResultFiles) == 0 {
-		writeAPIError(w, http.StatusNotFound, "result_missing", "job produced no result files")
+	response, ok := job.takeResponse(time.Now())
+	if !ok {
+		writeAPIError(w, http.StatusGone, "response_expired", "job response was already retrieved or expired")
 		return
 	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "evuedit-job-" + job.id + ".zip"}))
-	zipWriter := zip.NewWriter(w)
-	for _, name := range view.ResultFiles {
-		if filepath.Base(name) != name {
-			zipWriter.Close()
-			return
-		}
-		file, err := os.Open(filepath.Join(s.outputDir, name))
-		if err != nil {
-			zipWriter.Close()
-			return
-		}
-		entry, err := zipWriter.Create(name)
-		if err == nil {
-			_, err = io.Copy(entry, file)
-		}
-		file.Close()
-		if err != nil {
-			zipWriter.Close()
-			return
+	baseURL := requestBaseURL(r)
+	for index := range response.Files {
+		if strings.HasPrefix(response.Files[index].URL, "/") {
+			response.Files[index].URL = baseURL + response.Files[index].URL
 		}
 	}
-	_ = zipWriter.Close()
+	if !response.inlineText {
+		response.RawData = map[string]any{"files": response.Files}
+		response.Answer = readableFileAnswer(response.Files)
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *jobService) writeJobFile(w http.ResponseWriter, r *http.Request, job *serverJob, name string) {
+	view := job.snapshot()
+	if view.State != "succeeded" {
+		writeAPIError(w, http.StatusConflict, "result_not_ready", "job has not completed successfully")
+		return
+	}
+	if filepath.Base(name) != name || name == "." || name == ".." {
+		writeAPIError(w, http.StatusBadRequest, "invalid_filename", "file name is invalid")
+		return
+	}
+	allowed := false
+	for _, resultName := range view.ResultFiles {
+		if resultName == name {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		writeAPIError(w, http.StatusNotFound, "result_file_not_found", "job did not produce that file")
+		return
+	}
+	if publicURL := view.ResultURLs[name]; publicURL != "" {
+		http.Redirect(w, r, publicURL, http.StatusFound)
+		return
+	}
+	file, err := os.Open(filepath.Join(s.outputDir, name))
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "result_file_not_found", "job result file is unavailable")
+		return
+	}
+	defer file.Close()
+	if contentType := mime.TypeByExtension(filepath.Ext(name)); contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))
+	info, err := file.Stat()
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "result_file_error", "could not read job result file")
+		return
+	}
+	http.ServeContent(w, r, name, info.ModTime(), file)
+}
+
+func buildJobResponse(job *serverJob, outputDir string) (jobResponse, error) {
+	view := job.snapshot()
+	response := jobResponse{JobID: job.id, Files: make([]jobResponseFile, 0, len(view.ResultFiles))}
+	textOutputs := make(map[string]string)
+	for _, name := range view.ResultFiles {
+		if filepath.Base(name) != name {
+			return jobResponse{}, fmt.Errorf("invalid generated filename %q", name)
+		}
+		path := filepath.Join(outputDir, name)
+		info, err := os.Stat(path)
+		if err != nil {
+			return jobResponse{}, fmt.Errorf("stat %s: %w", name, err)
+		}
+		mediaType := mime.TypeByExtension(filepath.Ext(name))
+		if mediaType == "" {
+			mediaType = "application/octet-stream"
+		}
+		fileURL := view.ResultURLs[name]
+		if fileURL == "" {
+			fileURL = fmt.Sprintf("/v1/jobs/%s/files/%s", url.PathEscape(job.id), url.PathEscape(name))
+		}
+		response.Files = append(response.Files, jobResponseFile{Name: name, URL: fileURL, MediaType: mediaType, Size: info.Size()})
+		switch strings.ToLower(filepath.Ext(name)) {
+		case ".txt", ".json", ".md", ".csv":
+			if info.Size() > maxInlineResponseBytes {
+				continue
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return jobResponse{}, fmt.Errorf("read %s: %w", name, err)
+			}
+			textOutputs[name] = string(data)
+		}
+	}
+	if len(textOutputs) == 1 {
+		response.inlineText = true
+		for _, text := range textOutputs {
+			response.RawData = parseRawOutput(text)
+			response.Answer = humanReadableOutput(response.RawData, text)
+		}
+	} else if len(textOutputs) > 1 {
+		response.inlineText = true
+		allText := make(map[string]any, len(textOutputs))
+		for name, text := range textOutputs {
+			allText[name] = parseRawOutput(text)
+		}
+		response.RawData = allText
+		response.Answer = humanReadableOutput(response.RawData, "")
+	} else {
+		response.RawData = map[string]any{"files": response.Files}
+		response.Answer = readableFileAnswer(response.Files)
+	}
+	return response, nil
+}
+
+func parseRawOutput(text string) any {
+	var value any
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err == nil {
+		return value
+	}
+	return strings.TrimSpace(text)
+}
+
+func humanReadableOutput(raw any, fallback string) string {
+	if object, ok := raw.(map[string]any); ok {
+		if answer, ok := object["answer"].(string); ok && strings.TrimSpace(answer) != "" {
+			return strings.TrimSpace(answer)
+		}
+		if data, ok := object["data"]; ok {
+			if rendered, err := json.MarshalIndent(data, "", "  "); err == nil {
+				return string(rendered)
+			}
+		}
+	}
+	if text, ok := raw.(string); ok && strings.TrimSpace(text) != "" {
+		return strings.TrimSpace(text)
+	}
+	if strings.TrimSpace(fallback) != "" {
+		return strings.TrimSpace(fallback)
+	}
+	if rendered, err := json.MarshalIndent(raw, "", "  "); err == nil {
+		return string(rendered)
+	}
+	return "Job completed successfully."
+}
+
+func readableFileAnswer(files []jobResponseFile) string {
+	if len(files) == 0 {
+		return "Job completed successfully."
+	}
+	var lines []string
+	if len(files) == 1 {
+		lines = append(lines, "Job completed successfully. Generated file:")
+	} else {
+		lines = append(lines, fmt.Sprintf("Job completed successfully. Generated %d files:", len(files)))
+	}
+	for _, file := range files {
+		lines = append(lines, fmt.Sprintf("- [%s](%s)", file.Name, file.URL))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func requestBaseURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	forwarded := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]))
+	if forwarded == "http" || forwarded == "https" {
+		scheme = forwarded
+	}
+	if r.Host == "" {
+		return ""
+	}
+	return scheme + "://" + r.Host
 }
 
 func (s *jobService) worker() {
@@ -1559,6 +1775,13 @@ func (s *jobService) runJob(job *serverJob) {
 		}
 	}
 	job.setResults(created)
+	response, responseErr := buildJobResponse(job, s.outputDir)
+	if responseErr != nil {
+		job.setError("prepare JSON job response: " + responseErr.Error())
+		job.setState("failed", "Could not prepare JSON response")
+		return
+	}
+	job.setResponse(response, time.Now().Add(jobResponseRetention))
 	job.setState("succeeded", "Job completed")
 }
 

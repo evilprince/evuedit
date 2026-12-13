@@ -1,7 +1,6 @@
-import io
 import json
+import re
 import unittest
-import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,23 +8,20 @@ from evuedit_client.document_extraction import extract_structured_pages
 
 
 class FakeJob:
-    def __init__(self, job_id, filename, value):
+    def __init__(self, job_id, filename, value, page):
         self.id = job_id
         self.filename = filename
         self.value = value
+        self.page = page
 
     def wait(self, *, poll_interval, timeout):
         return {"state": "succeeded"}
 
-    def download_result(self):
-        payload = {
+    def get_response(self):
+        return {"rawData": {
             "data": {"case_number": self.value},
-            "evidence": [{"path": "/case_number", "page": 1, "quote": self.value}],
-        }
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w") as archive:
-            archive.writestr(self.filename, json.dumps(payload))
-        return buffer.getvalue()
+            "evidence": [{"path": "/case_number", "page": self.page, "quote": self.value}],
+        }}
 
     def cancel(self):
         raise AssertionError("successful job should not be cancelled")
@@ -38,7 +34,9 @@ class FakeClient:
     def submit_job(self, module, *, options):
         self.requests.append((module, options))
         index = len(self.requests)
-        return FakeJob("job-{}".format(index), options["output"], "CASE-{}".format(index))
+        match = re.search(r"Page (\d+)", options["prompt"])
+        page = int(match.group(1)) if match else 1
+        return FakeJob("job-{}".format(index), options["output"], "CASE-{}".format(index), page)
 
 
 class StructuredDocumentExtractionTests(unittest.TestCase):

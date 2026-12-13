@@ -31,7 +31,9 @@ All `/v1` routes require `Authorization: Bearer <token>`. Normal API routes acce
 | POST | `/v1/jobs` | Submit a single-module job or an ordered image/video workflow; returns `202` and a job ID |
 | GET | `/v1/jobs/{id}` | Read job state and result filenames |
 | GET | `/v1/jobs/{id}/events?after={eventId}` | WebSocket job and log events; `after` resumes from an event ID |
-| GET | `/v1/jobs/{id}/result` | Download generated files as a ZIP |
+| GET | `/v1/jobs/{id}/response` | Retrieve the job's one-time JSON response (one minute; consumes it) |
+| GET | `/v1/jobs/{id}/result` | Alias for the one-time JSON response |
+| GET | `/v1/jobs/{id}/files/{filename}` | Download one generated file |
 | DELETE | `/v1/jobs/{id}` | Cancel queued or running work |
 | GET | `/v1/agent` | WebSocket planner request; optional `session` value keeps a short server-side `evuai` conversation |
 
@@ -95,7 +97,7 @@ The job queue is bounded and processes one job at a time. Job state is in memory
 
 ### Publish generated images to Bunny CDN
 
-The server can optionally upload generated image outputs to a Bunny Storage Zone after processing. Set all four required environment variables to enable it; with none set, jobs continue to return local result files only. After successful upload, `GET /v1/jobs/{id}` includes `resultUrls`, mapping each result filename to its public CDN URL. `EvueditJob.wait()` exposes the same field in its returned snapshot. The existing ZIP result endpoint remains available.
+The server can optionally upload generated image outputs to a Bunny Storage Zone after processing. Set all four required environment variables to enable it. A job response links uploaded images directly to their Bunny CDN URLs; other generated files use authenticated server download URLs. Without Bunny settings, all output links use the server host.
 
 ```sh
 export EVUEDIT_BUNNY_STORAGE_ZONE="your-storage-zone"
@@ -105,7 +107,9 @@ export EVUEDIT_BUNNY_CDN_BASE_URL="https://your-pull-zone.b-cdn.net"
 export EVUEDIT_BUNNY_STORAGE_PATH="evuedit" # optional; defaults to evuedit
 ```
 
-The storage endpoint must match the zone's primary region. The Storage Zone password is sent as Bunny's `AccessKey` header and should be provided through a Docker/Kubernetes Secret. The CDN base URL should point to a Pull Zone connected to that Storage Zone. Files are stored under `<storage-path>/<job-id>/<filename>` to avoid collisions. Only generated image files are published; non-image outputs remain available in the ZIP result. Bunny's Storage API uses a binary `PUT` with the zone password, and Pull Zones use a `b-cdn.net` hostname by default. [Bunny Storage HTTP API](https://docs.bunny.net/storage/http), [Bunny platform domains](https://github.com/BunnyWay/documentation/blob/main/domains.mdx).
+The storage endpoint must match the zone's primary region. The Storage Zone password is sent as Bunny's `AccessKey` header and should be provided through a Docker/Kubernetes Secret. The CDN base URL should point to a Pull Zone connected to that Storage Zone. Files are stored under `<storage-path>/<job-id>/<filename>` to avoid collisions. Only generated image files are published; non-image outputs remain on the server and use authenticated file URLs. Bunny's Storage API uses a binary `PUT` with the zone password, and Pull Zones use a `b-cdn.net` hostname by default. [Bunny Storage HTTP API](https://docs.bunny.net/storage/http), [Bunny platform domains](https://github.com/BunnyWay/documentation/blob/main/domains.mdx).
+
+The JSON response contains `jobId`, a human-readable `answer`, `rawData` (parsed JSON for JSON text outputs or raw text otherwise), `files` (filename, media type, size, and URL), and `expiresAt`. Image and video jobs return file metadata and readable links. Text inference jobs include their generated text inline; when it is JSON, `rawData` contains the parsed object and `answer` uses its `answer` value or a readable rendering of its `data` field. The response is kept in memory for one minute after job completion and is removed after its first successful retrieval. A later request receives `410 response_expired`. File links remain available for the normal job retention period.
 
 For Docker, pass the variables with `-e EVUEDIT_BUNNY_STORAGE_ZONE -e EVUEDIT_BUNNY_STORAGE_PASSWORD -e EVUEDIT_BUNNY_STORAGE_ENDPOINT -e EVUEDIT_BUNNY_CDN_BASE_URL` (and optionally `-e EVUEDIT_BUNNY_STORAGE_PATH`). For Kubernetes, expose the zone password from a Secret and the endpoint/base URL from configuration in the pod environment. Do not put the storage password in the image or source control.
 

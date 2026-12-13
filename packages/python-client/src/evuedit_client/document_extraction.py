@@ -204,7 +204,12 @@ def _run_chunk_with_recovery(
             chunk_number, job.id, snapshot.get("error") or snapshot.get("state", "unknown error")
         ))
     try:
-        response_text = _read_text_result(job.download_result(), output_name, job.id)
+        if hasattr(job, "get_response"):
+            job_response = job.get_response()
+            raw_data = job_response.get("rawData") if isinstance(job_response, Mapping) else None
+            response_text = raw_data if isinstance(raw_data, str) else json.dumps(raw_data, ensure_ascii=False)
+        else:
+            response_text = _read_text_result(job.download_result(), output_name, job.id)
         parsed = _parse_chunk_response(
             response_text, chunk_number, chunk["pageStart"], chunk["pageEnd"]
         )
