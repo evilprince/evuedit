@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -18,8 +19,8 @@ import (
 //go:embed tools/*/tools.json
 var plannerSchemas embed.FS
 
-const moduleSelectionInstructions = `Select the evuedit agent or agent combination and module plan that best matches the user's request. Use select_evuedit_module. Choose the inference agent and evuinference for text or data tasks the configured generate_text capability can perform: extracting fields from supplied text, including text copied from PDFs; summarizing, classifying, cleaning, normalizing, translating, rewriting, or transforming text; and converting supplied source text into structured output. Do not choose none for these tasks when the source text is included in the request or available as text input. The inference capability accepts text prompts only; it cannot open or OCR a PDF file or read a local path by itself. For a raw PDF/image file with no extracted text, choose none unless another listed tool can process it. For image/video tasks, include inference only when text/image generation is also required. Choose one module for a single operation. For a necessary multi-agent workflow, set module to the first step and list later compatible workflow modules in additional_modules in execution order. Do not add modules unless each performs a required transformation. Choose "none" only if no listed module can perform the request. Do not create CLI arguments in this step.`
-const argumentPlanningInstructions = `You are the evuedit CLI planner. Use the provided module function schemas for a single operation. For text/data extraction or transformation from supplied text, choose generate_text and put the requested operation plus source material in its prompt. Preserve requested schemas and formats; do not omit fields or truncate intentionally. The inference capability accepts text, not raw PDF files or local paths. If the request requires multiple sequential image transformations, call create_evuedit_workflow once with steps in execution order. The first step consumes the user's uploaded input; each later step consumes the immediately previous step's output. Put each step's module-specific arguments as a JSON object encoded in the arguments string. Never invent local paths for uploaded inputs. Preserve a file or logo path only when the user explicitly supplied it for a local CLI command, including evumarketing's generate_and_upload_assets action. Use null for other uploaded-input fields. Do not invent options or execute commands.`
+const moduleSelectionInstructions = `Select the evuedit agent or agent combination and module plan that best matches the user's request. Use select_evuedit_module. Choose the inference agent and evuinference for text or data tasks the configured generate_text capability can perform: extracting fields from supplied text, including text copied from PDFs; summarizing, classifying, cleaning, normalizing, translating, rewriting, or transforming text; and converting supplied source text into structured output. Do not choose none for these tasks when the source text is included in the request or available as text input. The inference capability accepts text prompts only; it cannot open or OCR a PDF file or read a local path by itself. For a raw PDF/image file with no extracted text, choose none unless another listed tool can process it. For image/video tasks, include inference only when text/image generation is also required. If the conversation context says a pending Google Ads asset batch exists, select evumarketing for an explicit request to upload/submit that batch or to reject/discard it. Choose one module for a single operation. For a necessary multi-agent workflow, set module to the first step and list later compatible workflow modules in additional_modules in execution order. Do not add modules unless each performs a required transformation. Choose "none" only if no listed module can perform the request. Do not create CLI arguments in this step.`
+const argumentPlanningInstructions = `You are the evuedit CLI planner. Use the provided module function schemas for a single operation. For text/data extraction or transformation from supplied text, choose generate_text and put the requested operation plus source material in its prompt. Preserve requested schemas and formats; do not omit fields or truncate intentionally. The inference capability accepts text, not raw PDF files or local paths. If the request requires multiple sequential image transformations, call create_evuedit_workflow once with steps in execution order. The first step consumes the user's uploaded input; each later step consumes the immediately previous step's output. Put each step's module-specific arguments as a JSON object encoded in the arguments string. Never invent local paths for uploaded inputs. Preserve a file or logo path only when the user explicitly supplied it for a local CLI command, including evumarketing's upload_assets_to_google_ads action. Use null for other uploaded-input fields. If pending Google Ads assets exist, call upload_prepared_google_ads_assets only for an explicit current request to submit/upload them, and call reject_prepared_google_ads_assets only when the user asks to reject/discard them. Never upload pending assets on an ambiguous request. Do not invent options or execute commands.`
 
 type plannerModule struct {
 	Name        string
@@ -33,7 +34,7 @@ var plannerModules = []plannerModule{
 	{Name: "evuthumb", Description: "Create YouTube, Instagram, or Facebook thumbnails from an image using a built-in template; supports regular headlines or structured JSON content with branding, rich text, and overlay assets. Server deployments can publish generated images to a configured Bunny CDN."},
 	{Name: "evumotion", Description: "Create a short animated portrait video from a still image, headline, and motion template."},
 	{Name: "evuads", Description: "Generate image assets for Google Ads campaign types, with optional logo assets."},
-	{Name: "evumarketing", Description: "Use Google's Google Ads API to list accounts, query metrics, and validate asset mutations with explicit approval."},
+	{Name: "evumarketing", Description: "Use Google Ads to list accounts, query metrics, explicitly upload requested assets, or reject a pending local asset batch and request a new creative brief."},
 	{Name: "evudamage", Description: "Detect visible vehicle body damage (dent, scratch, crack, shattered glass, broken lamp, flat tire) in car photos and write a colour-coded annotated image plus a JSON report; one photo or a folder. Results are assistive and need human review."},
 	{Name: "evuinference", Description: "Use enabled inference capabilities for image generation and text/data extraction or transformation from supplied text: extract structured fields, summarize, classify, clean, normalize, translate, rewrite, or generate text. Text only; it cannot read or OCR raw PDF files or local paths. Task/input contracts and limits are server-configured; provider, model, endpoints, and credentials stay server-side."},
 }
@@ -183,7 +184,7 @@ func suggestExternalTools(query, agentDescription string, tools []plannerTool, u
 }
 
 func runEvuai(args []string, stdout, stderr io.Writer) error {
-	return runEvuaiWithUsage(args, stdout, stderr, nil)
+	return runEvuaiWithExecution(args, stdout, stderr, nil, true)
 }
 
 type plannerUsageRecorder struct {
@@ -206,6 +207,10 @@ func (u *plannerUsageRecorder) recordHuggingFacePlanner(inputTokens, outputToken
 }
 
 func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUsageRecorder) error {
+	return runEvuaiWithExecution(args, stdout, stderr, usage, false)
+}
+
+func runEvuaiWithExecution(args []string, stdout, stderr io.Writer, usage *plannerUsageRecorder, executeByDefault bool) error {
 	fs := flag.NewFlagSet("evuai", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -224,6 +229,7 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	sessionName := fs.String("session", "", "Continue a named local conversation session")
 	model := fs.String("model", "", "Deprecated: evuai uses the configured generate_text inference capability")
 	hfModel := fs.String("hf-model", "", "Hugging Face fallback model (default: HF_MODEL or openai/gpt-oss-120b:cheapest)")
+	planOnly := fs.Bool("plan-only", false, "Print the suggested command or workflow without executing it")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -238,6 +244,7 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	if strings.TrimSpace(*query) == "" {
 		return errors.New("a natural-language query is required")
 	}
+	execute := executeByDefault && !*planOnly
 	if strings.TrimSpace(*suggestToolsPath) != "" {
 		if strings.TrimSpace(*agentDescription) == "" {
 			return errors.New("--agent-description is required with --suggest-tools")
@@ -321,6 +328,7 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 		if len(workflowPlannerModules(availableModules)) > 1 {
 			selectedTools = append(selectedTools, workflowPlannerTool(workflowPlannerModules(availableModules), selectedTools))
 		}
+		selectedTools = filterPendingGoogleAdsTools(selectedTools, session, executeByDefault)
 		agentLabel := strings.Join(selectedAgents, ",")
 		input := formatSessionInput(session, fmt.Sprintf("The user selected these agents: %s. Agent descriptions and enabled inference capabilities:\n%s\nChoose the most suitable module function for a single task, or create an ordered workflow across compatible image/video modules when multiple transformations are required. When a configured inference capability complements a selected image or video task, return tool calls for both required capabilities. Every workflow step must identify its agent. Current user request:\n%s", agentLabel, plannerAgentDescriptions(availableModules), *query))
 		response, err := callInferencePlannerWithUsage(context.Background(), argumentPlanningInstructions, input, selectedTools, usage)
@@ -336,10 +344,14 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 			if usage != nil {
 				usage.workflowSteps = &steps
 			}
+			printReadableEvuaiPlan(stdout, stderr, map[string]any{"request": *query, "agents": selectedAgents, "workflow": steps}, usage)
 			fmt.Fprintf(stdout, "Selected agents: %s\n", agentLabel)
 			if usage != nil {
 				selected := append([]string(nil), selectedAgents...)
 				usage.selectedAgents = &selected
+			}
+			if execute {
+				fmt.Fprintln(stderr, "Execution skipped: multi-step workflows must be submitted with a client using submitWorkflow(). Use --plan-only to print the workflow request.")
 			}
 			if err := printWorkflowPlan(stdout, steps); err != nil {
 				return err
@@ -351,7 +363,14 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 			selected := append([]string(nil), selectedAgents...)
 			usage.selectedAgents = &selected
 		}
-		if err := printPlannerResult(stdout, response); err != nil {
+		if !execute {
+			printReadableEvuaiPlan(stdout, stderr, map[string]any{"request": *query, "agents": selectedAgents, "suggestedCalls": response.Output}, usage)
+		}
+		if execute {
+			if err := executePlannerCalls(context.Background(), *query, response, stdout, stderr, usage, session); err != nil {
+				return err
+			}
+		} else if err := printPlannerResult(stdout, response, session); err != nil {
 			return err
 		}
 		return savePlannerSessionTurn(session, *query, "agents:"+agentLabel, summarizePlannerResponse(response))
@@ -397,6 +416,7 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 	if len(selectedWorkflowModules) > 1 {
 		selectedTools = append(selectedTools, workflowPlannerTool(selectedWorkflowModules, selectedTools))
 	}
+	selectedTools = filterPendingGoogleAdsTools(selectedTools, session, executeByDefault)
 	selectedAgentLabel := strings.Join(selection.Agents, ",")
 	if selectedAgentLabel == "" {
 		selectedAgentLabel = plannerAgentForModule(selection.Module)
@@ -427,6 +447,10 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 		if usage != nil {
 			usage.workflowSteps = &steps
 		}
+		if execute {
+			fmt.Fprintln(stderr, "Execution skipped: multi-step workflows must be submitted with a client using submitWorkflow(). Use --plan-only to print the workflow request.")
+		}
+		printReadableEvuaiPlan(stdout, stderr, map[string]any{"request": *query, "agents": selection.Agents, "workflow": steps}, usage)
 		fmt.Fprintf(stdout, "Selected agents: %s\nSelected workflow: %s — %s\n", selectedAgentLabel, strings.Join(selectedNames, " → "), selection.Reason)
 		if err := printWorkflowPlan(stdout, steps); err != nil {
 			return err
@@ -434,10 +458,38 @@ func runEvuaiWithUsage(args []string, stdout, stderr io.Writer, usage *plannerUs
 		return savePlannerSessionTurn(session, *query, "workflow", summarizeWorkflow(steps))
 	}
 	fmt.Fprintf(stdout, "Selected agents: %s\nSelected module: %s — %s\n", selectedAgentLabel, selection.Module, selection.Reason)
-	if err := printPlannerResult(stdout, argumentResponse); err != nil {
+	if !execute {
+		printReadableEvuaiPlan(stdout, stderr, map[string]any{"request": *query, "agents": selection.Agents, "module": selection.Module, "reason": selection.Reason, "suggestedCalls": argumentResponse.Output}, usage)
+	}
+	if execute {
+		if err := executePlannerCalls(context.Background(), *query, argumentResponse, stdout, stderr, usage, session); err != nil {
+			return err
+		}
+	} else if err := printPlannerResult(stdout, argumentResponse, session); err != nil {
 		return err
 	}
 	return savePlannerSessionTurn(session, *query, selection.Module, summarizePlannerResponse(argumentResponse))
+}
+
+func printReadableEvuaiPlan(w, stderr io.Writer, plan any, usage *plannerUsageRecorder) {
+	text, err := explainEvuaiPlanWithInference(context.Background(), plan, usage)
+	if err != nil {
+		fmt.Fprintf(stderr, "Note: readable plan summary unavailable; showing the original plan (%v).\n", err)
+		return
+	}
+	fmt.Fprintf(w, "Readable summary:\n%s\n\n", text)
+}
+
+func filterPendingGoogleAdsTools(tools []plannerTool, session *plannerSession, enabled bool) []plannerTool {
+	hasPending := enabled && session != nil && session.state.PendingGoogleAssets != nil
+	filtered := make([]plannerTool, 0, len(tools))
+	for _, tool := range tools {
+		if hasPending && tool.Name == "upload_assets_to_google_ads" || !hasPending && (tool.Name == "upload_prepared_google_ads_assets" || tool.Name == "reject_prepared_google_ads_assets") {
+			continue
+		}
+		filtered = append(filtered, tool)
+	}
+	return filtered
 }
 
 func modulesForPlannerAgent(agentName string, allowed []plannerModule) ([]plannerModule, error) {
@@ -903,13 +955,17 @@ func summarizeWorkflow(steps []workflowStepSpec) string {
 	return strings.Join(modules, " -> ")
 }
 
-func printPlannerResult(w io.Writer, result plannerResponse) error {
+func printPlannerResult(w io.Writer, result plannerResponse, sessions ...*plannerSession) error {
+	var session *plannerSession
+	if len(sessions) > 0 {
+		session = sessions[0]
+	}
 	printed := false
 	for _, item := range result.Output {
 		if item.Type != "function_call" {
 			continue
 		}
-		if err := printSuggestion(w, item); err != nil {
+		if err := printSuggestion(w, item, session); err != nil {
 			return err
 		}
 		printed = true
@@ -1014,33 +1070,55 @@ func loadPlannerTools(moduleList string) ([]plannerTool, error) {
 	return tools, nil
 }
 
-func printSuggestion(w io.Writer, call plannerOutput) error {
+func printSuggestion(w io.Writer, call plannerOutput, sessions ...*plannerSession) error {
+	module, _, command, pretty, err := plannerCommand(call)
+	if err != nil {
+		return err
+	}
+	if len(sessions) > 0 && sessions[0] != nil && sessions[0].state.PendingGoogleAssets != nil && (call.Name == "upload_prepared_google_ads_assets" || call.Name == "reject_prepared_google_ads_assets") {
+		command += " --session " + shellQuote(sessions[0].name)
+	}
+	fmt.Fprintf(w, "Suggested agent: %s\nSuggested module: %s\nArguments:\n%s\nSuggested command:\n%s\n", plannerAgentForModule(module), module, pretty, command)
+	return nil
+}
+
+func plannerCommand(call plannerOutput) (string, []string, string, string, error) {
 	var args map[string]any
 	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil {
-		return fmt.Errorf("decode arguments for %s: %w", call.Name, err)
+		return "", nil, "", "", fmt.Errorf("decode arguments for %s: %w", call.Name, err)
 	}
 	module := ""
 	for _, candidate := range []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads", "evumarketing", "evudamage", "evuinference"} {
 		isInferenceTool := candidate == "evuinference" && (strings.Contains(call.Name, "generate_image") || strings.Contains(call.Name, "generate_text"))
-		if isInferenceTool || candidate != "evuinference" && strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads", "evumarketing": "google_marketing", "evudamage": "detect_vehicle_damage"}[candidate]) {
+		isGoogleAdsTool := candidate == "evumarketing" && (call.Name == "upload_assets_to_google_ads" || call.Name == "upload_prepared_google_ads_assets" || call.Name == "reject_prepared_google_ads_assets")
+		if isInferenceTool || isGoogleAdsTool || candidate != "evuinference" && strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads", "evumarketing": "google_marketing", "evudamage": "detect_vehicle_damage"}[candidate]) {
 			module = candidate
 			break
 		}
 	}
 	if module == "" {
-		return fmt.Errorf("API returned an unknown module tool %q", call.Name)
+		return "", nil, "", "", fmt.Errorf("API returned an unknown module tool %q", call.Name)
 	}
 	pretty, err := json.MarshalIndent(args, "", "  ")
 	if err != nil {
-		return fmt.Errorf("format tool arguments: %w", err)
+		return "", nil, "", "", fmt.Errorf("format tool arguments: %w", err)
 	}
-	fmt.Fprintf(w, "Suggested agent: %s\nSuggested module: %s\nArguments:\n%s\nSuggested command:\n", plannerAgentForModule(module), module, pretty)
 	keys := make([]string, 0, len(args))
 	for key := range args {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	command := []string{"evuedit", "--module", module}
+	commandArgs := []string{"--module", module}
+	commandParts := []string{"evuedit", "--module", module}
+	forcedAction := map[string]string{
+		"upload_assets_to_google_ads":       "generate_and_upload_assets",
+		"upload_prepared_google_ads_assets": "upload_prepared_assets",
+		"reject_prepared_google_ads_assets": "reject_prepared_assets",
+	}[call.Name]
+	if forcedAction != "" {
+		commandArgs = append(commandArgs, "--action", forcedAction)
+		commandParts = append(commandParts, "--action", forcedAction)
+	}
 	for _, key := range keys {
 		value := args[key]
 		if value == nil {
@@ -1049,19 +1127,194 @@ func printSuggestion(w io.Writer, call plannerOutput) error {
 		flag := "--" + strings.ReplaceAll(key, "_", "-")
 		switch typed := value.(type) {
 		case bool:
-			command = append(command, flag+"="+fmt.Sprint(typed))
+			commandArgs = append(commandArgs, flag+"="+fmt.Sprint(typed))
+			commandParts = append(commandParts, flag+"="+fmt.Sprint(typed))
 		case string:
-			command = append(command, flag, shellQuote(typed))
+			commandArgs = append(commandArgs, flag, typed)
+			commandParts = append(commandParts, flag, shellQuote(typed))
 		default:
 			encoded, err := json.Marshal(typed)
 			if err != nil {
-				return fmt.Errorf("format %s argument: %w", key, err)
+				return "", nil, "", "", fmt.Errorf("format %s argument: %w", key, err)
 			}
-			command = append(command, flag, shellQuote(string(encoded)))
+			commandArgs = append(commandArgs, flag, string(encoded))
+			commandParts = append(commandParts, flag, shellQuote(string(encoded)))
 		}
 	}
-	fmt.Fprintln(w, strings.Join(command, " "))
+	return module, commandArgs, strings.Join(commandParts, " "), string(pretty), nil
+}
+
+func executePlannerCalls(ctx context.Context, query string, response plannerResponse, stdout, stderr io.Writer, usage *plannerUsageRecorder, session *plannerSession) error {
+	executed := false
+	for _, call := range response.Output {
+		if call.Type != "function_call" {
+			continue
+		}
+		executed = true
+		module, args, command, _, err := plannerCommand(call)
+		if err != nil {
+			return err
+		}
+		if module == "evuads" && session != nil && session.state.PendingGoogleAssets != nil {
+			return errors.New("a Google Ads asset batch is already pending in this session; upload it or reject it before generating another batch")
+		}
+		if call.Name == "upload_prepared_google_ads_assets" || call.Name == "reject_prepared_google_ads_assets" {
+			if session == nil || session.state.PendingGoogleAssets == nil {
+				return errors.New("this Google Ads action needs a pending asset batch; use the same --session used to prepare the assets")
+			}
+			args = append(args, "--session", session.name)
+			command += " --session " + shellQuote(session.name)
+		}
+		if _, err := fmt.Fprintf(stderr, "Executing command: %s\n", command); err != nil {
+			return err
+		}
+		var moduleOutput, moduleDiagnostics bytes.Buffer
+		executionErr := runContext(ctx, args, &moduleOutput, io.MultiWriter(stderr, &moduleDiagnostics))
+		if executionErr == nil && module == "evuads" && session != nil {
+			batch, batchErr := pendingGoogleAdsBatchFromExecution(call, moduleOutput.String())
+			if batchErr != nil {
+				executionErr = fmt.Errorf("record pending Google Ads assets: %w", batchErr)
+			} else {
+				session.state.PendingGoogleAssets = batch
+			}
+		}
+		if session != nil && (call.Name == "upload_prepared_google_ads_assets" || call.Name == "reject_prepared_google_ads_assets") {
+			if refreshed, refreshErr := loadPlannerSession(session.name); refreshErr == nil {
+				session.state = refreshed.state
+			}
+		}
+		if moduleOutput.Len() > 0 || executionErr != nil {
+			result := map[string]any{
+				"request": query, "module": module, "command": command,
+				"output": moduleOutput.String(), "diagnostics": moduleDiagnostics.String(),
+			}
+			if strings.Contains(call.Name, "generate_text") {
+				if generatedText, textErr := readGeneratedText(call); textErr == nil {
+					result["generatedText"] = generatedText
+				} else {
+					fmt.Fprintf(stderr, "Note: could not read generated text for the readable response: %v\n", textErr)
+				}
+			}
+			if executionErr != nil {
+				result["executionError"] = executionErr.Error()
+			}
+			readable, formatErr := explainEvuaiExecutionWithInference(ctx, result, usage)
+			if formatErr != nil {
+				fmt.Fprintf(stderr, "Note: readable execution response unavailable; showing the original module output (%v).\n", formatErr)
+			} else if _, err := fmt.Fprintf(stdout, "Readable response:\n%s\n\n", readable); err != nil {
+				return err
+			}
+			if moduleOutput.Len() > 0 {
+				if _, err := fmt.Fprintf(stdout, "Module output:\n%s", moduleOutput.String()); err != nil {
+					return err
+				}
+				if !strings.HasSuffix(moduleOutput.String(), "\n") {
+					if _, err := fmt.Fprintln(stdout); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if executionErr == nil && module == "evuads" {
+			if session != nil && session.state.PendingGoogleAssets != nil {
+				fmt.Fprintf(stdout, "Pending Google Ads batch saved in session %q. Next, ask to upload/submit it, or reject it to delete these local files and request a new brief.\n", session.name)
+			} else if session == nil {
+				fmt.Fprintln(stdout, "To upload or reject this batch in a later evuai call, prepare it with --session <name>.")
+			}
+		}
+		if executionErr != nil {
+			return fmt.Errorf("execute suggested command %q: %w", command, executionErr)
+		}
+	}
+	if !executed {
+		return printPlannerResult(stdout, response, session)
+	}
 	return nil
+}
+
+func pendingGoogleAdsBatchFromExecution(call plannerOutput, output string) (*pendingGoogleAdsAssets, error) {
+	var args struct {
+		File      string `json:"file"`
+		Logo      string `json:"logo"`
+		AdType    string `json:"adtype"`
+		Fit       string `json:"fit"`
+		Padding   string `json:"padding"`
+		OutputDir string `json:"output_dir"`
+	}
+	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil {
+		return nil, fmt.Errorf("decode generated asset arguments: %w", err)
+	}
+	if args.File == "" || args.AdType == "" {
+		return nil, errors.New("asset generation omitted its source file or ad type")
+	}
+	inputFile, err := filepath.Abs(args.File)
+	if err != nil {
+		return nil, err
+	}
+	outputDir := args.OutputDir
+	if outputDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		outputDir = filepath.Join(home, "evueditout")
+	}
+	outputDir, err = filepath.Abs(outputDir)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]string, 0)
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "Wrote ") {
+			continue
+		}
+		file, err := filepath.Abs(strings.TrimSpace(strings.TrimPrefix(line, "Wrote ")))
+		if err != nil {
+			return nil, err
+		}
+		if filepath.Dir(file) != outputDir {
+			return nil, fmt.Errorf("generated asset %q is outside output directory %q", file, outputDir)
+		}
+		info, err := os.Lstat(file)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("generated asset %q is not a regular file", file)
+		}
+		files = append(files, file)
+	}
+	if len(files) == 0 {
+		return nil, errors.New("module output did not include generated asset filenames")
+	}
+	logo := ""
+	if args.Logo != "" {
+		logo, err = filepath.Abs(args.Logo)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &pendingGoogleAdsAssets{SourceFile: inputFile, LogoFile: logo, AdType: args.AdType, Fit: args.Fit, Padding: args.Padding, OutputDir: outputDir, Files: files}, nil
+}
+
+func readGeneratedText(call plannerOutput) (string, error) {
+	var args struct {
+		Output string `json:"output"`
+	}
+	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil {
+		return "", err
+	}
+	if !safeInferenceFilename(args.Output) || strings.ToLower(filepath.Ext(args.Output)) != ".txt" {
+		return "", errors.New("tool call has no safe generated text filename")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(home, "evueditout", args.Output)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 func shellQuote(value string) string {

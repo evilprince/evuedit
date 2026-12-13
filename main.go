@@ -48,6 +48,10 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) error {
+	return runContext(context.Background(), args, stdout, stderr)
+}
+
+func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "serve" {
 		return runServer(args[1:], stdout, stderr)
 	}
@@ -66,6 +70,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	toolName = canonicalToolName(toolName)
 	for _, tool := range tools {
 		if tool.Name() == toolName {
+			if contextual, ok := tool.(ContextTool); ok {
+				return contextual.RunContext(ctx, toolArgs, stdout, stderr)
+			}
 			return tool.Run(toolArgs, stdout, stderr)
 		}
 	}

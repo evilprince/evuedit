@@ -1,6 +1,6 @@
-# OpenAI function tools for `evuedit`
+# Function tool schemas for `evuedit`
 
-Each module directory contains one or more OpenAI function tool definitions in strict JSON format:
+Each module directory contains one or more function tool definitions in strict JSON format:
 
 - `preset/tools.json`
 - `evufilters/tools.json`
@@ -14,9 +14,9 @@ The `evubgrm` schema describes local background removal with transparent PNG out
 
 The `evuinference` schema exposes enabled inference capabilities such as `generate_image` and `generate_text`. It contains task arguments only: provider/model selection and credentials remain in the server-side registry and environment.
 
-Load the JSON array from the module you want to offer to the model and pass its object as a function tool. These definitions help the model produce CLI parameters; they do not execute the CLI.
+The standalone `evuai` CLI loads the selected module schemas, asks inference for validated arguments, then dispatches those calls through the Go `Tool` interface. It logs the equivalent shell command for each call. Use `evuai --plan-only` to print a plan without executing it.
 
-The `evuai` planner uses a two-step flow. It first sends a short description of each available module with the request so the model can select the best fit. It then sends the same request again with only that module's function schema to prepare the arguments and suggested command. Use `--module` to limit the modules considered in the selection step.
+The `evuai` planner uses a two-step flow: it first selects the best module/agent, then prepares arguments using only the relevant function schemas. Use `--module` to limit the modules considered in the selection step. The server `/v1/agent` endpoint and caller-defined `suggestTools()` path return plans only; clients remain responsible for submitting jobs or executing their own functions.
 
 To turn a returned argument object into a command:
 

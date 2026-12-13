@@ -33,7 +33,7 @@ evuedit --help
 evuai --help
 ```
 
-The `evuai` planner needs an OpenAI API key from the `OPENAI_API_KEY` environment variable. It selects a module, prepares arguments, and prints a suggested `evuedit` command without running it. If no module matches, an optional Hugging Face fallback uses `HF_TOKEN` with Inference Providers permission. See the [evuai guide](docs/modules/evuai.md).
+The `evuai` CLI needs `HF_TOKEN` and the enabled `generate_text` capability. It selects a module, prepares arguments, logs the equivalent `evuedit` command, and executes the selected module by default. Use `--plan-only` to skip execution. Google Ads uploads require an explicit submit/upload request; pending asset batches can be uploaded or rejected across turns with the same `--session` name. See the [evuai guide](docs/modules/evuai.md).
 
 ## Install external tools
 

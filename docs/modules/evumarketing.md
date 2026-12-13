@@ -1,6 +1,6 @@
 # Google marketing module: `evumarketing`
 
-The `evumarketing` module connects to the Google Ads API v26 using OAuth credentials supplied by the host environment. It is the API agent for account discovery, read-only GAQL queries, and asset creation. When a request needs campaign images uploaded, its `generate_and_upload_assets` action runs the existing `evuads` renderer, builds Google image asset operations from the output files, and sends the batch through validation and approval.
+The `evumarketing` module connects to the Google Ads API v26 using OAuth credentials supplied by the host environment. It is the API agent for account discovery, read-only GAQL queries, and image asset uploads. An explicit request to upload/submit selects the `upload_assets_to_google_ads` tool, which renders the campaign sizes, validates with `validateOnly: true`, then applies the upload. The user's explicit submit request is the approval; there is no `APPLY` prompt. A request to generate or preview assets alone uses `evuads` and does not contact Google Ads.
 
 ## Setup
 
@@ -41,7 +41,7 @@ The client accepts ten digit IDs with or without hyphens. `metrics.cost_micros` 
 
 ## Create a Google Ads asset
 
-Pass the Google Ads API `operations` array as JSON. The module always sends a validation-only request first, prints the validation response, and waits for the exact confirmation word `APPLY` before sending the mutation:
+Pass the Google Ads API `operations` array as JSON. The `create_asset_or_mutate` CLI action validates and prints the operation but does not upload it. For a user request that explicitly says upload or submit, the separate `upload_assets_to_google_ads` function validates and applies the operation:
 
 ```sh
 evuedit --module evumarketing --platform google \
@@ -50,7 +50,7 @@ evuedit --module evumarketing --platform google \
   --operations '[{"create":{"name":"Spring promotion","textAsset":{"text":"Spring promotion"}}}]'
 ```
 
-Review the validation output before entering `APPLY`. Any other response cancels without making a change. When run as a server job, the module returns the validation preview but does not apply it because the server job API does not yet have an interactive approval endpoint. The proposal ID is in-memory and only valid within that process.
+The dedicated `upload_assets_to_google_ads` function is the explicit approval step. It returns both the validation preview and the applied result. Host applications can still use the proposal API to collect approval through their own UI.
 
 The current mutation support is limited to Google Ads `assets:mutate`. It does not create or publish campaigns, ad groups, ads, or budgets. Use the module's read-only tools and asset creation as building blocks; campaign publishing operations still need implementation.
 
@@ -67,9 +67,9 @@ evuedit --module evumarketing --platform google \
   --logo ./brand.png
 ```
 
-The operation generates the configured Performance Max image sizes, including logo sizes when `--logo` is supplied. The generated JPG files follow the `evuads` naming and output rules. The module then returns a validation preview for the complete asset batch. Inspect it and type `APPLY` to upload the assets. Set `--fit crop` or `--padding auto` (or a solid `#RRGGBB`) to control rendering; defaults are `pad` and `blur`.
+The operation generates the configured Performance Max image sizes, including logo sizes when `--logo` is supplied. The generated JPG files follow the `evuads` naming and output rules. It validates the complete batch, then uploads it because invoking this action explicitly requests upload. Set `--fit crop` or `--padding auto` (or a solid `#RRGGBB`) to control rendering; defaults are `pad` and `blur`.
 
-The combined action uploads standalone account assets. It does not attach them to an existing campaign or publish a campaign. Server-submitted jobs can render and validate the batch, but the server API currently has no interactive approval step, so it does not apply the upload. Run the suggested command locally to review and approve the batch.
+The combined action uploads standalone account assets. It does not attach them to an existing campaign or publish a campaign. A server job submitted with this action also uploads after validation; submitting the job is the explicit request.
 
 The server Node client can submit the same generation/validation action with file uploads:
 
@@ -93,7 +93,29 @@ const job = await client.submitJob({
 });
 ```
 
-The server job returns the validation preview in its progress output. It does not apply the upload because the server API currently has no interactive approval endpoint. Run the local CLI command above to review and approve the batch.
+The server job returns the validation and upload result in its progress output. Submitting this job is an explicit upload request.
+
+### Prepare, upload, or reject across turns
+
+Use the same named `--session` to keep a generated local asset batch pending between CLI calls. The first request generates files under the configured output directory and records their exact paths in the private session file; it does not upload them:
+
+```sh
+evuai --session spring-ads --query "Prepare Performance Max assets from ./product.jpg"
+```
+
+Then the user can say:
+
+```sh
+evuai --session spring-ads --query "Submit these assets to Google Ads customer 1234567890"
+```
+
+The planner selects `upload_prepared_google_ads_assets`, which revalidates the recorded files and uploads them. To reject the pending batch instead:
+
+```sh
+evuai --session spring-ads --query "Reject these and try a new version"
+```
+
+The reject tool deletes only the generated local files recorded in that session, clears the pending batch, and asks for a new creative brief. It never deletes assets already uploaded to Google Ads. Rejection requires the same session used to prepare the batch.
 
 ## `evuai` planner
 
@@ -104,7 +126,7 @@ evuai --agent evumarketing "show Google Ads customers"
 evuai --agent evumarketing "query clicks and conversions for my account this month"
 ```
 
-`evuai` prints a suggested command; it does not execute it. Run the suggested `evuedit --module evumarketing ...` command to make the API request. Planner and command-line use both require the OAuth environment variables above.
+`evuai` executes selected module functions by default and logs the equivalent command to stderr. Use `--plan-only` to inspect the selected function and command without executing it. For a multi-turn prepare/upload/reject flow, pass the same `--session` value on each request. Planner and command-line use both require the OAuth environment variables above.
 
 ## Errors and limits
 

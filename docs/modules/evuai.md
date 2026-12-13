@@ -1,6 +1,8 @@
 # `evuai` planner and Hugging Face fallback
 
-`evuai` uses the configured `generate_text` inference capability through Hugging Face Inference Providers to select modules/agents and prepare tool arguments. It prints proposed commands or structured workflows; it never executes them. No OpenAI API key is used for planner requests.
+The `evuai` CLI uses the configured `generate_text` inference capability through Hugging Face Inference Providers to select modules/agents and prepare tool arguments. By default, it logs the exact `evuedit` command to stderr, executes the selected module locally, and sends the module response to the same inference capability for a concise readable summary. The original module output is also printed for exact details. Use `--plan-only` to print a readable plan and command without executing it. If response formatting fails or exceeds the configured prompt limit, the original module output is still printed. These extra inference calls may add provider usage. No OpenAI API key is used for planner requests.
+
+Multi-step image/video workflows are still printed as a `submitWorkflow()` request and are not executed by the standalone CLI; submit them through a client that supports workflow jobs. An explicit Google Ads upload request selects the dedicated upload function, validates with Google Ads, and then uploads. With `--session`, pending local asset batches can be uploaded or rejected in a later request; reject deletes only that batch's recorded local files. The server `/v1/agent` planner endpoint remains suggestion-only.
 
 ## Configure inference
 
@@ -24,6 +26,7 @@ evuai --agent image "make a thumbnail from ./dish.jpg with headline FRESH OFF TH
 evuai --agents image,video "remove the background, animate the image, then apply a color preset"
 evuai --agents image,inference "generate a product image and prepare a thumbnail from it"
 evuai --agent video --module evumotion "animate ./dish.jpg with a short headline"
+evuai --plan-only "make a warm thumbnail from ./dish.jpg"
 ```
 
 For compatible sequential image/video operations, the planner can return an ordered workflow. Each step identifies its agent. The server Node client can submit these steps with `submitWorkflow()`; see the [multi-agent workflow guide](workflows.md).

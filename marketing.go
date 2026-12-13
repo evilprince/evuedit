@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -21,7 +20,7 @@ type marketingTool struct{}
 
 func (marketingTool) Name() string { return "evumarketing" }
 func (marketingTool) Description() string {
-	return "access Google Ads accounts, query metrics, and create validated assets with approval"
+	return "access Google Ads accounts, query metrics, validate assets, upload on explicit request, and reject pending local assets"
 }
 func (marketingTool) Run(args []string, stdout, stderr io.Writer) error {
 	return (marketingTool{}).RunContext(context.Background(), args, stdout, stderr)
@@ -31,7 +30,7 @@ func (marketingTool) RunContext(ctx context.Context, args []string, stdout, stde
 	fs := flag.NewFlagSet("evumarketing", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	platform := fs.String("platform", "", "marketing platform (google)")
-	action := fs.String("action", "", "list_accessible_customers, query_ads_metrics, create_asset_or_mutate, or generate_and_upload_assets")
+	action := fs.String("action", "", "Google Ads action, including upload_prepared_assets and reject_prepared_assets for evuai sessions")
 	customerID := fs.String("customer-id", "", "Google Ads customer ID (ten digits; hyphens optional)")
 	gaql := fs.String("gaql", "", "read-only Google Ads Query Language SELECT query")
 	operationsJSON := fs.String("operations", "", "JSON array of Google Ads asset mutation operations")
@@ -41,6 +40,7 @@ func (marketingTool) RunContext(ctx context.Context, args []string, stdout, stde
 	fit := fs.String("fit", "pad", "image fit mode: pad or crop")
 	padding := fs.String("padding", "blur", "padding mode: blur, auto, or #RRGGBB")
 	outputDir := fs.String("output-dir", "", "generated image output directory (default ~/evueditout)")
+	sessionName := fs.String("session", "", "evuai session containing a pending local Google Ads asset batch")
 	fs.Usage = func() { printMarketingHelp(stdout) }
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -54,8 +54,22 @@ func (marketingTool) RunContext(ctx context.Context, args []string, stdout, stde
 	if *platform != "google" {
 		return errors.New("--platform google is required")
 	}
-	if *action != "list_accessible_customers" && *action != "query_ads_metrics" && *action != "create_asset_or_mutate" && *action != "generate_and_upload_assets" {
+	if *action != "list_accessible_customers" && *action != "query_ads_metrics" && *action != "create_asset_or_mutate" && *action != "generate_and_upload_assets" && *action != "upload_prepared_assets" && *action != "reject_prepared_assets" {
 		return errors.New("unsupported --action")
+	}
+	var session *plannerSession
+	var err error
+	if *sessionName != "" {
+		session, err = loadPlannerSession(*sessionName)
+		if err != nil {
+			return err
+		}
+	}
+	if *action == "reject_prepared_assets" {
+		if session == nil {
+			return errors.New("--session is required to reject a prepared asset batch")
+		}
+		return rejectPreparedGoogleAdsAssets(session, stdout)
 	}
 	client, err := evumarketing.NewClientFromEnv(ctx)
 	if err != nil {
@@ -63,6 +77,7 @@ func (marketingTool) RunContext(ctx context.Context, args []string, stdout, stde
 	}
 	agent := evumarketing.NewAgent(client)
 	var arguments map[string]any
+	callName := *action
 	switch *action {
 	case "list_accessible_customers":
 		arguments = map[string]any{}
@@ -106,50 +121,170 @@ func (marketingTool) RunContext(ctx context.Context, args []string, stdout, stde
 			return err
 		}
 		arguments = map[string]any{"customerId": *customerID, "operations": operations}
+		callName = "upload_assets_to_google_ads"
+	case "upload_prepared_assets":
+		if session == nil || session.state.PendingGoogleAssets == nil {
+			return errors.New("--session has no pending Google Ads asset batch")
+		}
+		if strings.TrimSpace(*customerID) == "" {
+			return errors.New("--customer-id is required to upload prepared assets")
+		}
+		operations, err := googleAssetOperationsFromPending(session.state.PendingGoogleAssets)
+		if err != nil {
+			return err
+		}
+		arguments = map[string]any{"customerId": *customerID, "operations": operations}
+		callName = "upload_assets_to_google_ads"
 	}
 	encoded, err := json.Marshal(arguments)
 	if err != nil {
 		return err
 	}
-	result, err := agent.Call(ctx, *action, encoded)
+	result, err := agent.Call(ctx, callName, encoded)
 	if err != nil {
 		return err
 	}
-	if *action != "create_asset_or_mutate" && *action != "generate_and_upload_assets" {
+	if *action != "create_asset_or_mutate" && *action != "generate_and_upload_assets" && *action != "upload_prepared_assets" {
 		_, err = fmt.Fprintln(stdout, string(result))
+		return err
+	}
+	if *action == "create_asset_or_mutate" {
+		_, err = fmt.Fprintf(stdout, "Validation preview only; nothing was uploaded. To submit generated assets, ask evuai to upload them to Google Ads.\n%s\n", string(result))
 		return err
 	}
 	if _, err := fmt.Fprintln(stdout, string(result)); err != nil {
 		return err
 	}
-	var proposal struct {
-		ProposalID string `json:"proposalId"`
+	if *action == "upload_prepared_assets" && session != nil {
+		session.state.PendingGoogleAssets = nil
+		if err := persistPlannerSession(session); err != nil {
+			return fmt.Errorf("upload succeeded but could not clear the session's pending batch: %w", err)
+		}
 	}
-	if err := json.Unmarshal(result, &proposal); err != nil {
-		return err
+	return nil
+}
+
+func googleAssetOperationsFromPending(batch *pendingGoogleAdsAssets) ([]any, error) {
+	if batch == nil || len(batch.Files) == 0 {
+		return nil, errors.New("no pending Google Ads image assets")
 	}
-	if proposal.ProposalID == "" {
-		return errors.New("asset validation returned no approval proposal")
+	catalog, err := loadAdsCatalog()
+	if err != nil {
+		return nil, err
 	}
-	if ctx.Value(serverJobExecutionKey{}) == true {
-		_, err := fmt.Fprintln(stdout, "Server-side approval is not available yet. Run this module locally to review and approve the proposal.")
-		return err
+	campaign, ok := catalog.Campaigns[batch.AdType]
+	if batch.AdType == "fixed_display" {
+		campaign = adsCampaign{Name: "Fixed-size Display Ads"}
+		for _, size := range catalog.FixedDisplay.Sizes {
+			size.Type = "image"
+			campaign.Assets = append(campaign.Assets, size)
+		}
+		ok = len(campaign.Assets) > 0
 	}
-	if _, err := fmt.Fprint(stderr, "Review the validation above. Type APPLY to create this asset: "); err != nil {
-		return err
+	if !ok {
+		return nil, fmt.Errorf("unknown pending Google Ads type %q", batch.AdType)
 	}
-	answer, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return err
+	fileSet := make(map[string]bool, len(batch.Files))
+	outputDir, err := filepath.Abs(batch.OutputDir)
+	if err != nil {
+		return nil, err
 	}
-	if strings.TrimSpace(answer) != "APPLY" {
-		return errors.New("asset mutation canceled; no changes were made")
+	for _, file := range batch.Files {
+		absolute, err := filepath.Abs(file)
+		if err != nil {
+			return nil, err
+		}
+		if filepath.Dir(absolute) != outputDir || !strings.HasSuffix(filepath.Base(absolute), "_"+batch.AdType+".jpg") {
+			return nil, fmt.Errorf("pending asset %q is outside the expected output batch", absolute)
+		}
+		fileSet[absolute] = true
 	}
-	result, err = agent.ApproveProposal(ctx, proposal.ProposalID)
+	operations := make([]any, 0, len(campaign.Assets))
+	for _, asset := range campaign.Assets {
+		source := batch.SourceFile
+		if asset.Type == "logo" {
+			if batch.LogoFile == "" {
+				continue
+			}
+			source = batch.LogoFile
+		}
+		stem := strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
+		name := fmt.Sprintf("%s_%s_%s.jpg", stem, asset.ID, batch.AdType)
+		file := filepath.Join(batch.OutputDir, name)
+		absolute, err := filepath.Abs(file)
+		if err != nil {
+			return nil, err
+		}
+		if !fileSet[absolute] {
+			return nil, fmt.Errorf("pending asset %q is not in the session batch", absolute)
+		}
+		info, err := os.Lstat(absolute)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("pending asset %q is missing or is not a regular file", absolute)
+		}
+		content, err := os.ReadFile(absolute)
+		if err != nil {
+			return nil, fmt.Errorf("read pending asset %q: %w", absolute, err)
+		}
+		maxSize := int64(catalog.Output.MaxFileSizeMB) * 1024 * 1024
+		if batch.AdType == "fixed_display" {
+			maxSize = int64(catalog.FixedDisplay.MaxFileSizeKB) * 1024
+		}
+		if int64(len(content)) > maxSize {
+			return nil, fmt.Errorf("pending asset %q exceeds the configured Google Ads file size limit", filepath.Base(absolute))
+		}
+		operations = append(operations, map[string]any{"create": map[string]any{
+			"name": fmt.Sprintf("%s %s %s", stem, batch.AdType, asset.ID),
+			"imageAsset": map[string]any{
+				"data": base64.StdEncoding.EncodeToString(content), "fileSize": strconv.Itoa(len(content)), "mimeType": "IMAGE_JPEG",
+				"fullSize": map[string]any{"widthPixels": strconv.Itoa(asset.Width), "heightPixels": strconv.Itoa(asset.Height)},
+			},
+		}})
+	}
+	if len(operations) == 0 {
+		return nil, errors.New("pending batch contains no uploadable Google Ads assets")
+	}
+	return operations, nil
+}
+
+func rejectPreparedGoogleAdsAssets(session *plannerSession, stdout io.Writer) error {
+	if session == nil || session.state.PendingGoogleAssets == nil {
+		return errors.New("this session has no pending Google Ads assets")
+	}
+	batch := session.state.PendingGoogleAssets
+	outputDir, err := filepath.Abs(batch.OutputDir)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(stdout, string(result))
+	removed := 0
+	for _, file := range batch.Files {
+		absolute, err := filepath.Abs(file)
+		if err != nil {
+			return err
+		}
+		if filepath.Dir(absolute) != outputDir || !strings.HasSuffix(filepath.Base(absolute), "_"+batch.AdType+".jpg") {
+			return fmt.Errorf("refusing to delete asset outside the pending batch: %q", absolute)
+		}
+		info, err := os.Lstat(absolute)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing to delete non-regular pending asset %q", absolute)
+		}
+		if err := os.Remove(absolute); err != nil {
+			return fmt.Errorf("delete pending asset %q: %w", absolute, err)
+		}
+		removed++
+	}
+	session.state.PendingGoogleAssets = nil
+	if err := persistPlannerSession(session); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "Rejected the pending batch and deleted %d local asset files. Google Ads was not changed. What should I change in the new creative brief?\n", removed)
 	return err
 }
 
@@ -158,8 +293,10 @@ func printMarketingHelp(w io.Writer) {
 	fmt.Fprintln(w, "Actions:")
 	fmt.Fprintln(w, "  list_accessible_customers")
 	fmt.Fprintln(w, "  query_ads_metrics --customer-id <id> --gaql <SELECT query>")
-	fmt.Fprintln(w, "  create_asset_or_mutate --customer-id <id> --operations '<JSON array>'")
+	fmt.Fprintln(w, "  create_asset_or_mutate --customer-id <id> --operations '<JSON array>' (validate only)")
 	fmt.Fprintln(w, "  generate_and_upload_assets --customer-id <id> --adtype <type> --file <image> [--logo <image>]")
+	fmt.Fprintln(w, "  upload_prepared_assets --customer-id <id> --session <name>")
+	fmt.Fprintln(w, "  reject_prepared_assets --session <name>")
 	fmt.Fprintln(w, "OAuth environment: GOOGLE_ADS_CLIENT_ID, GOOGLE_ADS_CLIENT_SECRET, GOOGLE_ADS_REFRESH_TOKEN")
 }
 
@@ -191,17 +328,21 @@ func renderGoogleAssetOperations(ctx context.Context, adtype, input, logo, outpu
 	operations := make([]any, 0, len(campaign.Assets))
 	files := make([]string, 0, len(campaign.Assets))
 	for _, asset := range campaign.Assets {
+		assetStem := stem
 		if asset.Type == "logo" && logo == "" {
 			continue
 		}
-		name := fmt.Sprintf("%s_%s_%s.jpg", stem, asset.ID, adtype)
+		if asset.Type == "logo" {
+			assetStem = strings.TrimSuffix(filepath.Base(logo), filepath.Ext(logo))
+		}
+		name := fmt.Sprintf("%s_%s_%s.jpg", assetStem, asset.ID, adtype)
 		path := filepath.Join(outputDir, name)
 		content, err := os.ReadFile(path)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read generated image %q: %w", name, err)
 		}
 		operations = append(operations, map[string]any{"create": map[string]any{
-			"name": fmt.Sprintf("%s %s %s", stem, adtype, asset.ID),
+			"name": fmt.Sprintf("%s %s %s", assetStem, adtype, asset.ID),
 			"imageAsset": map[string]any{
 				"data":     base64.StdEncoding.EncodeToString(content),
 				"fileSize": strconv.Itoa(len(content)),

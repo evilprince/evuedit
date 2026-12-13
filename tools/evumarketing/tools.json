@@ -2,23 +2,65 @@
   {
     "type": "function",
     "name": "run_google_marketing",
-    "description": "Run one Google Ads API operation through the evumarketing module. List accounts, query read-only metrics, upload assets from JSON operations, or generate campaign-sized images with evuads and upload them after showing a validateOnly preview and obtaining explicit user approval.",
+    "description": "Run a read-only Google Ads account or metrics query, or validate a raw asset mutation. For image asset submission, use the dedicated upload_assets_to_google_ads function only when the user explicitly asks to upload or submit to Google.",
     "parameters": {
       "type": "object",
       "properties": {
         "platform": { "type": "string", "enum": ["google"] },
-        "action": { "type": "string", "enum": ["list_accessible_customers", "query_ads_metrics", "create_asset_or_mutate", "generate_and_upload_assets"] },
+        "action": { "type": "string", "enum": ["list_accessible_customers", "query_ads_metrics", "create_asset_or_mutate"] },
         "customer_id": { "type": "string", "description": "Ten digit Google Ads customer ID; required for query and asset mutation, empty for account discovery." },
         "gaql": { "type": "string", "description": "Read-only Google Ads Query Language SELECT query for query_ads_metrics; empty for other actions." },
-        "operations": { "type": "string", "description": "JSON array of Google Ads asset mutation operations; required for create_asset_or_mutate, empty otherwise." },
-        "file": { "type": ["string", "null"], "description": "Source image path for local CLI generate_and_upload_assets, or null when the caller supplies a multipart upload; null for other actions." },
-        "logo": { "type": ["string", "null"], "description": "Optional logo image path for local CLI generation, or null when supplied as a multipart upload or omitted." },
-        "adtype": { "type": ["string", "null"], "enum": ["performance_max", "demand_gen", "responsive_display", "search_image_assets", "fixed_display", null], "description": "Google Ads image preset for generate_and_upload_assets; null for other actions." },
-        "fit": { "type": ["string", "null"], "enum": ["pad", "crop", null], "description": "Image fitting mode; null uses pad." },
-        "padding": { "type": ["string", "null"], "description": "Padding mode: blur, auto, or #RRGGBB; null uses blur." },
-        "output_dir": { "type": ["string", "null"], "description": "Optional directory for generated local image files; null uses the default output directory." }
+        "operations": { "type": "string", "description": "JSON array of Google Ads asset mutation operations; required for create_asset_or_mutate, empty otherwise." }
       },
-      "required": ["platform", "action", "customer_id", "gaql", "operations", "file", "logo", "adtype", "fit", "padding", "output_dir"],
+      "required": ["platform", "action", "customer_id", "gaql", "operations"],
+      "additionalProperties": false
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "upload_assets_to_google_ads",
+    "description": "Generate the configured Google Ads image sizes from the supplied source image, validate them with Google Ads, then upload them. Select this function only when the user's current request explicitly says to submit or upload assets to Google Ads; that request authorizes the upload after validation. For asset generation or preview without submission, use the evuads image tool instead.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "platform": { "type": "string", "enum": ["google"] },
+        "customer_id": { "type": "string", "description": "Ten digit Google Ads customer ID." },
+        "file": { "type": "string", "description": "Source image path supplied by the user." },
+        "logo": { "type": ["string", "null"], "description": "Optional logo image path supplied by the user." },
+        "adtype": { "type": "string", "enum": ["performance_max", "demand_gen", "responsive_display", "search_image_assets", "fixed_display"] },
+        "fit": { "type": ["string", "null"], "enum": ["pad", "crop", null] },
+        "padding": { "type": ["string", "null"] },
+        "output_dir": { "type": ["string", "null"] }
+      },
+      "required": ["platform", "customer_id", "file", "logo", "adtype", "fit", "padding", "output_dir"],
+      "additionalProperties": false
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "upload_prepared_google_ads_assets",
+    "description": "Upload the pending Google Ads image assets prepared earlier in this same evuai session. Select only when the user's current request explicitly says submit or upload to Google Ads. The tool validates the assets with Google Ads before applying the upload.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "platform": { "type": "string", "enum": ["google"] },
+        "customer_id": { "type": "string", "description": "Ten digit Google Ads customer ID." }
+      },
+      "required": ["platform", "customer_id"],
+      "additionalProperties": false
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "reject_prepared_google_ads_assets",
+    "description": "Reject and delete only the pending, locally generated Google Ads image files in this evuai session. Use when the user says reject, discard, or try a new version. Do not use after assets have been uploaded. After clearing, ask the user for a new creative brief or query.",
+    "parameters": {
+      "type": "object",
+      "properties": { "platform": { "type": "string", "enum": ["google"] } },
+      "required": ["platform"],
       "additionalProperties": false
     },
     "strict": true

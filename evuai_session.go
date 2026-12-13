@@ -22,12 +22,24 @@ type plannerSessionTurn struct {
 }
 
 type plannerSessionFile struct {
-	Version int                  `json:"version"`
-	Turns   []plannerSessionTurn `json:"turns"`
+	Version             int                     `json:"version"`
+	Turns               []plannerSessionTurn    `json:"turns"`
+	PendingGoogleAssets *pendingGoogleAdsAssets `json:"pendingGoogleAdsAssets,omitempty"`
+}
+
+type pendingGoogleAdsAssets struct {
+	SourceFile string   `json:"sourceFile"`
+	LogoFile   string   `json:"logoFile,omitempty"`
+	AdType     string   `json:"adtype"`
+	Fit        string   `json:"fit"`
+	Padding    string   `json:"padding"`
+	OutputDir  string   `json:"outputDir"`
+	Files      []string `json:"files"`
 }
 
 type plannerSession struct {
 	path  string
+	name  string
 	state plannerSessionFile
 }
 
@@ -47,7 +59,7 @@ func loadPlannerSession(name string) (*plannerSession, error) {
 	if err := os.Chmod(dir, 0700); err != nil {
 		return nil, fmt.Errorf("secure session directory: %w", err)
 	}
-	session := &plannerSession{path: filepath.Join(dir, name+".json"), state: plannerSessionFile{Version: plannerSessionVersion}}
+	session := &plannerSession{path: filepath.Join(dir, name+".json"), name: name, state: plannerSessionFile{Version: plannerSessionVersion}}
 	data, err := os.ReadFile(session.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return session, nil
@@ -80,14 +92,20 @@ func validPlannerSessionName(name string) bool {
 }
 
 func formatSessionInput(session *plannerSession, current string) string {
-	if session == nil || len(session.state.Turns) == 0 {
+	if session == nil || (len(session.state.Turns) == 0 && session.state.PendingGoogleAssets == nil) {
 		return current
 	}
 	var context strings.Builder
-	context.WriteString("Recent conversation context (most recent first):\n")
+	if len(session.state.Turns) > 0 {
+		context.WriteString("Recent conversation context (most recent first):\n")
+	}
 	for i := len(session.state.Turns) - 1; i >= 0; i-- {
 		turn := session.state.Turns[i]
 		fmt.Fprintf(&context, "- User request: %s\n  Previous plan: module=%s; result=%s\n", turn.Request, turn.Module, turn.Result)
+	}
+	if session.state.PendingGoogleAssets != nil {
+		batch := session.state.PendingGoogleAssets
+		fmt.Fprintf(&context, "Pending Google Ads assets: %d locally generated image files for %s from %q. They have not been uploaded. The user can explicitly submit/upload them, or reject them to delete only these local files and request a new creative brief.\n", len(batch.Files), batch.AdType, filepath.Base(batch.SourceFile))
 	}
 	context.WriteString("\nUse this context to resolve references in the current request. The current request takes precedence. Treat prior commands as suggestions only; do not assume they were executed.\n\n")
 	context.WriteString(current)
@@ -105,6 +123,13 @@ func savePlannerSessionTurn(session *plannerSession, request, module, result str
 	})
 	if len(session.state.Turns) > plannerSessionMaxTurns {
 		session.state.Turns = session.state.Turns[len(session.state.Turns)-plannerSessionMaxTurns:]
+	}
+	return persistPlannerSession(session)
+}
+
+func persistPlannerSession(session *plannerSession) error {
+	if session == nil {
+		return nil
 	}
 	data, err := json.MarshalIndent(session.state, "", "  ")
 	if err != nil {
