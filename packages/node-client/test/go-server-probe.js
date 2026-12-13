@@ -10,7 +10,7 @@ const client = new EvueditClient({
 if (process.env.EVUEDIT_TEST_MODE === 'planner') {
   await assert.rejects(
     client.plan({ query: 'make a thumbnail', session: 'integration-test' }),
-    (error) => error.message.includes('OPENAI_API_KEY is required')
+    (error) => error.message.includes('HF_TOKEN is required for evuai inference-based tool routing')
   );
 } else if (process.env.EVUEDIT_TEST_MODE === 'events') {
   const job = new EvueditJob(client, { id: process.env.EVUEDIT_TEST_JOB_ID, module: 'evuthumb' });
