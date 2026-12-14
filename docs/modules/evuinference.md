@@ -1,12 +1,38 @@
 # Inference module
 
-`evuinference` is the separate inference agent. It advertises named, enabled capabilities from the server registry, including each capability's task, inputs, settings, limits, and license notes. `evuai` should select it for supported text/data work: extract structured fields from supplied text, including PDF text already extracted by another tool; summarize, classify, clean, normalize, translate, rewrite, or transform supplied text. It can also combine with image/video agents when needed. Provider names, model IDs, provider routes, endpoints, and credentials stay server-side.
+`evuinference` is the separate inference agent. It advertises named, enabled capabilities from the server registry, including each capability's task, inputs, settings, limits, and license notes. It supports text-to-image generation, text-guided image-to-image editing, and text/data work: extract structured fields from supplied text, including PDF text already extracted by another tool; summarize, classify, clean, normalize, translate, rewrite, or transform supplied text. It can also combine with image/video agents when needed. Provider names, model IDs, provider routes, endpoints, and credentials stay server-side.
 
 The text capability accepts prompt text only. It does not open local file paths, parse PDF bytes, or perform OCR. For PDF extraction, first use a PDF/OCR tool to produce page text, then pass that text to `generate_text` or the Python client's `extract_structured_pages()` helper.
 
 ## Image generation: `generate_image`
 
 The first capability generates one PNG from a text prompt. Its defaults are in [`inference_capabilities.json`](../../inference_capabilities.json): provider `fal-ai`, model `black-forest-labs/FLUX.1-schnell`, and route `fal-ai/flux/schnell`. The Hugging Face model page currently lists fal.ai as a provider and declares the model's license as Apache-2.0. The page also requires users to agree to share Hugging Face account information before using the gated model page. Check access and model/provider availability before deploying.
+
+## Edit an image from a prompt
+
+The `image_to_image` capability accepts an input image and a text instruction, then writes an edited PNG. The default registry uses provider `fal-ai` and model `black-forest-labs/flux-3-image-klein`; it limits input images to 20 MB and prompts to 4,000 characters. The input may be PNG, JPEG, or WebP. The model is released under the FLUX Kommunity License; review its commercial-output conditions before deployment.
+
+```sh
+evuedit --module evuinference \
+  --capability image_to_image \
+  --file ./cat.png \
+  --prompt "Turn the cat into a tiger while keeping the pose and background" \
+  --output tiger.png
+```
+
+For a server job, submit `module: 'evuinference'`, set `options.capability` to `image_to_image`, include the prompt and output filename, and upload the source image in the `file` field. The server writes a PNG result and returns its job file URL. Provider/model routing stays in the server's inference registry.
+
+```js
+const job = await client.submitJob({
+  module: 'evuinference',
+  options: {
+    capability: 'image_to_image',
+    prompt: 'Turn the cat into a tiger while keeping the pose and background',
+    output: 'tiger.png'
+  },
+  files: { file: './cat.png' }
+});
+```
 
 The CLI uses the same capability registry:
 
@@ -48,7 +74,7 @@ The embedded registry is the default. To change provider/model settings without 
 
 Run `evuedit --module evuinference --check` during deployment setup to query current Hugging Face model metadata and confirm that an image capability has the configured live provider mapping, or that a text capability has at least one live inference provider. This performs no generation request. Availability is checked again by the Hugging Face Hub before deploying a changed model/provider pair.
 
-Tool names and argument schemas (`generate_image`, `generate_text`) stay stable while the registry changes model configuration. Model access and provider availability can change; administrators should verify them when deploying a changed registry. HF Inference Providers usage is billed at the provider rate through the Hugging Face account; the adapters do not currently receive a reliable per-request charge amount, so job logs show `cost=not-reported` unless an `estimatedCostUSD` value is supplied in the registry.
+Tool names and argument schemas (`generate_image`, `image_to_image`, `generate_text`) stay stable while the registry changes model configuration. Model access and provider availability can change; administrators should verify them when deploying a changed registry. HF Inference Providers usage is billed at the provider rate through the Hugging Face account; the adapters do not currently receive a reliable per-request charge amount, so job logs show `cost=not-reported` unless an `estimatedCostUSD` value is supplied in the registry.
 
 ## Limits and tracking
 
@@ -56,4 +82,4 @@ The default registry caps image prompts at 4,000 characters, dimensions at 256â€
 
 The server allows an unlimited number of inference jobs for its admin token. Client tokens default to 100 jobs per UTC day. Change the server default with `evuedit serve --inference-daily-limit <count>` (minimum 100), or configure a specific token's allowance from your trusted backend when creating the token or with `setTokenInferenceLimit()`. Per-token limits can range from 100 to 1,000,000 jobs per UTC day. The limit applies when submitting an `evuinference` job; planner `plan()` calls only produce suggestions and do not consume inference quota. Daily usage is stored in `<data-dir>/inference-usage.json` with restricted file permissions and survives server restarts. Each inference job logs capability, provider/model, duration, request ID when available, and reported or unavailable cost information to job progress events.
 
-The first capability has no fallback model. Add a fallback only when its task, inputs, output type, and limits match the primary capability; do not use inference fallback to stand in for an unrelated agent's missing tool.
+Each capability currently has one configured model and no fallback. Add a fallback only when its task, inputs, output type, and limits match the primary capability; do not use inference fallback to stand in for an unrelated agent's missing tool.

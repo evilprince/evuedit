@@ -12,7 +12,7 @@ Each module directory contains one or more function tool definitions in strict J
 
 The `evubgrm` schema describes local background removal with transparent PNG output. It documents single-file and folder modes, BiRefNet model selection, legacy U²-Net alternatives, and edge-refinement options so `evuai` can produce valid module arguments and CLI commands.
 
-The `evuinference` schema exposes enabled inference capabilities such as `generate_image` and `generate_text`. It contains task arguments only: provider/model selection and credentials remain in the server-side registry and environment.
+The `evuinference` schema exposes enabled inference capabilities such as `generate_image`, `image_to_image`, and `generate_text`. It contains task arguments only: provider/model selection and credentials remain in the server-side registry and environment.
 
 The standalone `evuai` CLI loads the selected module schemas, asks inference for validated arguments, then dispatches those calls through the Go `Tool` interface. It logs the equivalent shell command for each call. Use `evuai --plan-only` to print a plan without executing it.
 

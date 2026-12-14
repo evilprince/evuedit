@@ -53,6 +53,7 @@ type inferenceCapability struct {
 type inferenceLimits struct {
 	PromptCharacters  int   `json:"promptCharacters"`
 	MaxTokens         int   `json:"maxTokens"`
+	MaxInputBytes     int64 `json:"maxInputBytes"`
 	MinDimension      int   `json:"minDimension"`
 	MaxDimension      int   `json:"maxDimension"`
 	DimensionMultiple int   `json:"dimensionMultiple"`
@@ -67,6 +68,7 @@ type inferenceRequest struct {
 	Width       int     `json:"width"`
 	Height      int     `json:"height"`
 	Temperature float64 `json:"temperature,omitempty"`
+	Image       []byte  `json:"-"`
 }
 
 type inferenceTextRequest struct {
@@ -105,7 +107,7 @@ type inferenceUsageHookKey struct{}
 
 func (inferenceTool) Name() string { return "evuinference" }
 func (inferenceTool) Description() string {
-	return "generate images and long-form text through configured inference capabilities"
+	return "generate images, edit input images, and generate long-form text through configured inference capabilities"
 }
 func (tool inferenceTool) Run(args []string, stdout, stderr io.Writer) error {
 	return tool.RunContext(context.Background(), args, stdout, stderr)
@@ -115,6 +117,7 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 	fs := flag.NewFlagSet("evuinference", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	prompt := fs.String("prompt", "", "image description or text-generation prompt")
+	inputFile := fs.String("file", "", "source image for image_to_image")
 	capabilityName := fs.String("capability", "generate_image", "configured inference capability")
 	width := fs.Int("width", 1024, "output width (256-1024, multiple of 64)")
 	height := fs.Int("height", 1024, "output height (256-1024, multiple of 64)")
@@ -164,6 +167,34 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 		return tool.runText(parent, capability, inferenceTextRequest{Prompt: *prompt, MaxTokens: *maxTokens}, *output, stdout)
 	}
 	request := inferenceRequest{Prompt: *prompt, Width: *width, Height: *height}
+	if capability.Task == "image-to-image" {
+		if strings.TrimSpace(*inputFile) == "" {
+			return errors.New("--file is required for the image_to_image capability")
+		}
+		inputInfo, statErr := os.Stat(*inputFile)
+		if statErr != nil {
+			return fmt.Errorf("inspect input image: %w", statErr)
+		}
+		if !inputInfo.Mode().IsRegular() {
+			return errors.New("--file must be a regular image file")
+		}
+		if inputInfo.Size() > capability.Limits.MaxInputBytes {
+			return fmt.Errorf("input image exceeds the configured %d-byte limit", capability.Limits.MaxInputBytes)
+		}
+		request.Image, err = os.ReadFile(*inputFile)
+		if err != nil {
+			return fmt.Errorf("read input image: %w", err)
+		}
+		if int64(len(request.Image)) > capability.Limits.MaxInputBytes {
+			return fmt.Errorf("input image exceeds the configured %d-byte limit", capability.Limits.MaxInputBytes)
+		}
+		mediaType := http.DetectContentType(request.Image)
+		if mediaType != "image/png" && mediaType != "image/jpeg" && mediaType != "image/webp" {
+			return fmt.Errorf("unsupported input image type %q; use PNG, JPEG, or WebP", mediaType)
+		}
+	} else if *inputFile != "" {
+		return errors.New("--file is supported only for the image_to_image capability")
+	}
 	if err := validateInferenceRequest(capability, request); err != nil {
 		return err
 	}
@@ -354,6 +385,10 @@ func validateInferenceCapability(capability inferenceCapability) error {
 		if capability.Provider != "fal-ai" || !inferenceIDPattern.MatchString(capability.ProviderModelID) || !strings.HasPrefix(capability.ProviderModelID, "fal-ai/") {
 			return errors.New("text-to-image capabilities require a valid fal-ai provider route")
 		}
+	} else if capability.Task == "image-to-image" {
+		if capability.Provider != "fal-ai" || !inferenceIDPattern.MatchString(capability.ProviderModelID) || !strings.HasPrefix(capability.ProviderModelID, "fal-ai/") || capability.Limits.MaxInputBytes < 1 {
+			return errors.New("image-to-image capabilities require a valid fal-ai provider route and input size limit")
+		}
 	} else if capability.Task == "text-generation" {
 		if capability.Provider != "huggingface" || capability.ProviderModelID != capability.Model || capability.Limits.PromptCharacters < 1 || capability.Limits.MaxTokens < 1 || capability.Limits.MaxOutputBytes < 1 || capability.Limits.TimeoutSeconds < 1 || capability.Limits.TimeoutSeconds > 600 || capability.Limits.RetryUnavailable < 0 || capability.Limits.RetryUnavailable > 2 {
 			return errors.New("text-generation capability requires Hugging Face chat completion settings and valid limits")
@@ -417,6 +452,15 @@ func validateInferenceRequest(capability inferenceCapability, request inferenceR
 	if capability.Task == "text-generation" {
 		if request.Width < 1 || request.Width > capability.Limits.MaxTokens {
 			return fmt.Errorf("max_tokens must be between 1 and %d", capability.Limits.MaxTokens)
+		}
+		return nil
+	}
+	if capability.Task == "image-to-image" {
+		if len(request.Image) == 0 {
+			return errors.New("an input image is required for image-to-image inference")
+		}
+		if int64(len(request.Image)) > capability.Limits.MaxInputBytes {
+			return fmt.Errorf("input image exceeds the configured %d-byte limit", capability.Limits.MaxInputBytes)
 		}
 		return nil
 	}
@@ -531,7 +575,7 @@ func (provider huggingFaceInferenceProvider) Generate(parent context.Context, ca
 	}
 	router := strings.TrimRight(provider.routerURL, "/")
 	endpoint := router + "/" + url.PathEscape(capability.Provider) + "/" + strings.TrimLeft(capability.ProviderModelID, "/")
-	requestBody, err := json.Marshal(map[string]any{
+	providerRequest := map[string]any{
 		"prompt":                request.Prompt,
 		"image_size":            map[string]int{"width": request.Width, "height": request.Height},
 		"num_inference_steps":   4,
@@ -539,7 +583,14 @@ func (provider huggingFaceInferenceProvider) Generate(parent context.Context, ca
 		"enable_safety_checker": true,
 		"output_format":         "png",
 		"sync_mode":             true,
-	})
+	}
+	if capability.Task == "image-to-image" {
+		providerRequest = map[string]any{
+			"inputs":     base64.StdEncoding.EncodeToString(request.Image),
+			"parameters": map[string]any{"prompt": request.Prompt},
+		}
+	}
+	requestBody, err := json.Marshal(providerRequest)
 	if err != nil {
 		return inferenceResult{}, fmt.Errorf("encode inference request: %w", err)
 	}
@@ -770,8 +821,9 @@ func safeInferenceFilename(name string) bool {
 
 func printInferenceHelp(w io.Writer) {
 	fmt.Fprintln(w, "Run an enabled image or text-generation inference capability.")
-	fmt.Fprintln(w, "Usage: evuedit --module evuinference --prompt <description> [--capability generate_image|generate_text] [image or text settings]")
+	fmt.Fprintln(w, "Usage: evuedit --module evuinference --prompt <description> [--capability generate_image|image_to_image|generate_text] [image or text settings]")
 	fmt.Fprintln(w, "       evuedit --module evuinference --capability generate_text --prompt <text> [--max-tokens 8192] [--output generated-text.txt]")
+	fmt.Fprintln(w, "       evuedit --module evuinference --capability image_to_image --file <image> --prompt <edit instruction> [--output edited-image.png]")
 	fmt.Fprintln(w, "       evuedit --module evuinference --check")
 	fmt.Fprintln(w, "The provider and model are selected by the server-side inference registry. Outputs are written to ~/evueditout.")
 }

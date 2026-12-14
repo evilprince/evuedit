@@ -43,6 +43,30 @@
       },
       "licenseNotes": "Qwen License. Review the Qwen2.5 model license and applicable use restrictions before deployment.",
       "estimatedCostUSD": null
+    },
+    {
+      "name": "image_to_image",
+      "description": "Edit an input image according to a text prompt.",
+      "task": "image-to-image",
+      "provider": "fal-ai",
+      "model": "black-forest-labs/flux-3-image-klein",
+      "providerModelID": "fal-ai/flux-3-image-klein",
+      "enabled": true,
+      "inputs": ["file", "prompt"],
+      "settings": [],
+      "limits": {
+        "promptCharacters": 4000,
+        "maxInputBytes": 20971520,
+        "minDimension": 1,
+        "maxDimension": 4096,
+        "dimensionMultiple": 1,
+        "maxPixels": 16777216,
+        "maxOutputBytes": 20971520,
+        "timeoutSeconds": 300,
+        "retryUnavailable": 1
+      },
+      "licenseNotes": "FLUX Kommunity License. Review the license and commercial-output conditions before deployment.",
+      "estimatedCostUSD": null
     }
   ]
 }

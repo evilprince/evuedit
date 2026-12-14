@@ -32,5 +32,22 @@
       "additionalProperties": false
     },
     "strict": true
+  },
+  {
+    "type": "function",
+    "name": "image_to_image",
+    "description": "Edit an uploaded or explicitly supplied local image using the configured image-to-image inference capability. Describe the requested edit in prompt. The output is a PNG. Evuedit selects the provider and model; never provide provider IDs, model IDs, endpoints, or credentials.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "capability": { "type": "string", "enum": ["image_to_image"], "description": "Select image editing from an input image and a text prompt." },
+        "file": { "type": "string", "description": "Input image file. For server jobs, upload it using the file field; for local CLI, pass its explicitly supplied path." },
+        "prompt": { "type": "string", "description": "Instruction for how to edit the input image. Maximum 4000 characters." },
+        "output": { "type": "string", "description": "Output PNG filename, not a path." }
+      },
+      "required": ["capability", "file", "prompt", "output"],
+      "additionalProperties": false
+    },
+    "strict": true
   }
 ]

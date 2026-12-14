@@ -1169,14 +1169,30 @@ func allowedUploadField(module, field string, schemas map[string]plannerTool) bo
 	if field != "file" && field != "logo" && field != "compare_file" && field != "foreground" && field != "headlines_file" && field != "content_file" && field != "profile_lut" {
 		return false
 	}
+	if module == "evuinference" {
+		definitions, err := loadPlannerTools(module)
+		if err != nil {
+			return false
+		}
+		for _, definition := range definitions {
+			if plannerToolHasProperty(definition, field) {
+				return true
+			}
+		}
+		return false
+	}
 	definition := schemas[module]
+	return plannerToolHasProperty(definition, field)
+}
+
+func plannerToolHasProperty(definition plannerTool, property string) bool {
 	var schema struct {
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
 	if json.Unmarshal(definition.Parameters, &schema) != nil {
 		return false
 	}
-	_, ok := schema.Properties[field]
+	_, ok := schema.Properties[property]
 	return ok
 }
 

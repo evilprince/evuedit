@@ -175,7 +175,7 @@ const job = await client.submitJob({
 });
 ```
 
-The primary input field is `file` for modules that require an uploaded asset. The `evuinference` image and text generation capabilities accept no file; pass an empty `files` object or omit it. Additional upload fields vary by module and are listed in the capabilities response. The server creates unique output names and does not accept arbitrary server paths. Folder and batch submission are not supported.
+The primary input field is `file` for modules that require an uploaded asset. The `evuinference` text-to-image and text generation capabilities accept no file; its `image_to_image` capability requires a source image in `files.file`. Additional upload fields vary by module and are listed in the capabilities response. The server creates unique output names and does not accept arbitrary server paths. Folder and batch submission are not supported.
 
 For example, enqueue the configured image-generation capability:
 
