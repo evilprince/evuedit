@@ -109,6 +109,14 @@ export EVUEDIT_BUNNY_STORAGE_PATH="evuedit" # optional; defaults to evuedit
 
 The storage endpoint must match the zone's primary region. The Storage Zone password is sent as Bunny's `AccessKey` header and should be provided through a Docker/Kubernetes Secret. The CDN base URL should point to a Pull Zone connected to that Storage Zone. Files are stored under `<storage-path>/<job-id>/<filename>` to avoid collisions. Only generated image files are published; non-image outputs remain on the server and use authenticated file URLs. Bunny's Storage API uses a binary `PUT` with the zone password, and Pull Zones use a `b-cdn.net` hostname by default. [Bunny Storage HTTP API](https://docs.bunny.net/storage/http), [Bunny platform domains](https://github.com/BunnyWay/documentation/blob/main/domains.mdx).
 
+To test the Bunny credentials and regional endpoint with one local file before running a server job, export the same four Bunny variables and run:
+
+```sh
+./examples/bunny-upload-test.sh ./path/to/image.png
+```
+
+The script uploads to a unique `manual-test` object path, prints the HTTP status and (when configured) its CDN URL, and shows Bunny's response body if the upload fails. It does not print the storage password.
+
 The JSON response contains `jobId`, a human-readable `answer`, `rawData` (parsed JSON for JSON text outputs or raw text otherwise), `files` (filename, media type, size, and URL), and `expiresAt`. Image and video jobs return file metadata and readable links. Text inference jobs include their generated text inline; when it is JSON, `rawData` contains the parsed object and `answer` uses its `answer` value or a readable rendering of its `data` field. The response is kept in memory for one minute after job completion and is removed after its first successful retrieval. A later request receives `410 response_expired`. File links remain available for the normal job retention period.
 
 For Docker, pass the variables with `-e EVUEDIT_BUNNY_STORAGE_ZONE -e EVUEDIT_BUNNY_STORAGE_PASSWORD -e EVUEDIT_BUNNY_STORAGE_ENDPOINT -e EVUEDIT_BUNNY_CDN_BASE_URL` (and optionally `-e EVUEDIT_BUNNY_STORAGE_PATH`). For Kubernetes, expose the zone password from a Secret and the endpoint/base URL from configuration in the pod environment. Do not put the storage password in the image or source control.

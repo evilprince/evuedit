@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -92,10 +93,19 @@ func uploadJobImagesWithClient(ctx context.Context, client *http.Client, config 
 		if err != nil {
 			return nil, fmt.Errorf("upload %s: %w", name, err)
 		}
-		response.Body.Close()
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			return nil, fmt.Errorf("upload %s returned Bunny HTTP %s", name, response.Status)
+			body, _ := io.ReadAll(io.LimitReader(response.Body, 2049))
+			response.Body.Close()
+			message := strings.TrimSpace(string(body))
+			if len(message) > 2048 {
+				message = message[:2048] + "…"
+			}
+			if message == "" {
+				return nil, fmt.Errorf("upload %s returned Bunny HTTP %s with an empty response body", name, response.Status)
+			}
+			return nil, fmt.Errorf("upload %s returned Bunny HTTP %s: %s", name, response.Status, message)
 		}
+		response.Body.Close()
 		urls[name] = bunnyPublicURL(config.cdnBase, objectPath)
 	}
 	return urls, nil
