@@ -9,9 +9,10 @@
         "file": { "type": ["string", "null"], "description": "One local JPEG, PNG, or WebP vehicle photo. Null when input_dir is provided." },
         "input_dir": { "type": ["string", "null"], "description": "Non-recursive folder of vehicle photos. Null when file is provided." },
         "output": { "type": ["string", "null"], "description": "Output base name (no directories or extension) for file mode; null for folder mode." },
-        "conf": { "type": ["number", "null"], "description": "Minimum detection confidence from 0.01 to 1; null uses 0.25." }
+        "conf": { "type": ["number", "null"], "description": "Minimum detection confidence from 0.01 to 1; null uses 0.25." },
+        "output_dir": { "type": ["string", "null"], "description": "Server-managed output directory; always null in client requests." }
       },
-      "required": ["file", "input_dir", "output", "conf"],
+      "required": ["file", "input_dir", "output", "conf", "output_dir"],
       "additionalProperties": false
     },
     "strict": true

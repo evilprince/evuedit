@@ -121,7 +121,7 @@ test('plan rejects an unauthorized WebSocket handshake', async (t) => {
 
 test('plan only accepts supported agent names', async () => {
   const client = new EvueditClient({ baseURL: 'http://127.0.0.1:1', token: 'test-token' });
-  await assert.rejects(client.plan({ query: 'make an image', agent: 'social' }), /agent must be image, video, or inference/);
+  await assert.rejects(client.plan({ query: 'make an image', agent: 'social' }), /agent must be image, video, inference, or damage/);
 });
 
 test('plan accepts agent arrays including inference and returns selected agents', async (t) => {
@@ -141,10 +141,28 @@ test('plan accepts agent arrays including inference and returns selected agents'
   assert.deepEqual(result.agents, ['image', 'inference']);
 });
 
+test('plan accepts the damage agent', async (t) => {
+  const messages = [];
+  const fixture = await startSocketFixture((socket) => {
+    socket.on('message', (raw) => {
+      const message = JSON.parse(raw.toString());
+      messages.push(message);
+      socket.send(JSON.stringify({ type: 'plan.result', requestId: message.requestId, output: 'damage plan', agents: ['damage'] }));
+    });
+  });
+  t.after(fixture.close);
+
+  const single = await fixture.client.plan({ query: 'check this car for damage', agent: 'damage' });
+  await fixture.client.plan({ query: 'check this car for damage', agents: 'damage' });
+  assert.equal(messages[0].agent, 'damage');
+  assert.deepEqual(messages[1].agents, ['damage']);
+  assert.deepEqual(single.agents, ['damage']);
+});
+
 test('plan rejects invalid or conflicting agent lists', async () => {
   const client = new EvueditClient({ baseURL: 'http://127.0.0.1:1', token: 'test-token' });
-  await assert.rejects(client.plan({ query: 'make an image', agents: [] }), /agents must contain image, video, and\/or inference/);
-  await assert.rejects(client.plan({ query: 'make an image', agents: ['image', 'social'] }), /agents must contain image, video, and\/or inference/);
+  await assert.rejects(client.plan({ query: 'make an image', agents: [] }), /agents must contain image, video, inference, and\/or damage/);
+  await assert.rejects(client.plan({ query: 'make an image', agents: ['image', 'social'] }), /agents must contain image, video, inference, and\/or damage/);
   await assert.rejects(client.plan({ query: 'make an image', agent: 'image', agents: ['video'] }), /provide either agent or agents/);
 });
 

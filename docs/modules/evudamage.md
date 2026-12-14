@@ -47,4 +47,21 @@ evuedit --module evudamage --input-dir ./inspection-photos --conf 0.4
 
 ## Accuracy notes
 
-The model's author reports strong results for shattered glass and flat tires, and weaker results for dents (recall about 0.52) and cracks (mAP50 about 0.62), measured on its own test split. Validate on your own photos before depending on it. The function schema for planners is in [`tools/evudamage/tools.json`](../../tools/evudamage/tools.json); The `evuai` planner includes this module under the `damage` agent (for example `evuai --agent damage "check ./car.jpg for damage"`); it prints the `evuedit --module evudamage ...` command and never runs it. Server jobs and workflows do not include this module yet.
+The model's author reports strong results for shattered glass and flat tires, and weaker results for dents (recall about 0.52) and cracks (mAP50 about 0.62), measured on its own test split. Validate on your own photos before depending on it. The function schema for planners is in [`tools/evudamage/tools.json`](../../tools/evudamage/tools.json); The `evuai` planner includes this module under the `damage` agent (for example `evuai --agent damage "check ./car.jpg for damage"`); it prints the `evuedit --module evudamage ...` command and never runs it. Workflows do not include this module (see Server jobs below).
+
+## Server jobs
+
+`evudamage` is a separate `damage` agent, like `evuinference`. The server advertises it in `/v1/capabilities` only when its machine has the damage runtime and model weights (`scripts/install-evudamage.sh`). Submit one vehicle photo per job:
+
+```js
+const job = await client.submitJob({
+  module: 'evudamage',
+  options: { file: null, input_dir: null, output: null, conf: null, output_dir: null },
+  files: { file: './car.jpg' }
+});
+```
+
+The server chooses job-scoped output names. The job result has two files: `<jobid>-output.json` (the report, returned inline as `rawData`, with a one-line `answer`) and `<jobid>-output-annotated.jpg` (the numbered, colour-coded image, uploaded to Bunny when CDN credentials are configured, otherwise served from the job file URL). Folder input (`input_dir`) is CLI-only and is rejected in server jobs. The module is not part of workflows because its report and annotated image are not a transformation step another module can consume. There is no per-token daily limit, because detection runs on the server's own CPU.
+
+The report's `answer` field is a one-sentence summary such as "Detected 3 damage region(s): 2 dent, 1 scratch. Automated results need human review." Each detection also has `id` (the number drawn on the image), `areaPercent`, and a `size` bucket (small, medium, large) based only on how much of the photo the box covers; it is not a severity or repair estimate.
+
