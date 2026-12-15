@@ -194,3 +194,27 @@ func TestDamageRejectsGitLFSPointer(t *testing.T) {
 		t.Fatalf("want LFS pointer error, got %v", err)
 	}
 }
+
+func TestDamageExpandsTildePaths(t *testing.T) {
+	home, _ := damageEnv(t)
+	photos := filepath.Join(home, "photos")
+	if err := os.MkdirAll(photos, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(photos, "car.jpg"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if err := (damageTool{}).Run([]string{"--file", "~/photos/car.jpg", "--output", "tilde"}, &out, &errOut); err != nil {
+		t.Fatalf("~ path not expanded: %v\n%s", err, errOut.String())
+	}
+	if _, err := os.Stat(filepath.Join(home, "evueditout", "tilde.json")); err != nil {
+		t.Fatalf("report missing: %v", err)
+	}
+	if got := expandTilde("~other/x"); got != "~other/x" {
+		t.Fatalf("~name must be left alone, got %q", got)
+	}
+	if got := expandTilde("/abs/x"); got != "/abs/x" {
+		t.Fatalf("absolute path changed: %q", got)
+	}
+}

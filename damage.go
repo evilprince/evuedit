@@ -53,6 +53,7 @@ type damageRunnerOutput struct {
 
 type damageReport struct {
 	Version             string            `json:"version"`
+	Answer              string            `json:"answer"` // one-line readable result; the server shows it as the job answer
 	Source              string            `json:"source"`
 	Model               string            `json:"model"`
 	ConfidenceThreshold float64           `json:"confidenceThreshold"`
@@ -80,6 +81,7 @@ func (damageTool) RunContext(ctx context.Context, args []string, stdout, stderr 
 	inputDir := fs.String("input-dir", "", "folder of vehicle photos (non-recursive)")
 	output := fs.String("output", "", "output base name for --file (writes <name>.json and <name>-annotated.jpg to ~/evueditout)")
 	conf := fs.Float64("conf", 0.25, "minimum detection confidence, 0.01 to 1")
+	outputDir := fs.String("output-dir", "", "directory for the report and annotated image (default ~/evueditout; managed by the server in server jobs)")
 	weights := fs.String("weights", "", "model weights file (default: EVU_DAMAGE_WEIGHTS or ~/.local/share/evuedit/damage-models/trained.pt)")
 	fs.Usage = func() { printDamageHelp(stdout) }
 	if err := fs.Parse(args); err != nil {
@@ -104,15 +106,20 @@ func (damageTool) RunContext(ctx context.Context, args []string, stdout, stderr 
 		return errors.New("--conf must be between 0.01 and 1")
 	}
 
+	// A planner or a quoted shell argument can leave a leading "~" unexpanded.
+	*input, *inputDir, *outputDir, *weights = expandTilde(*input), expandTilde(*inputDir), expandTilde(*outputDir), expandTilde(*weights)
 	files, bases, err := planDamageInputs(*input, *inputDir, *output)
 	if err != nil {
 		return err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
+	outDir := strings.TrimSpace(*outputDir)
+	if outDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		outDir = filepath.Join(home, "evueditout")
 	}
-	outDir := filepath.Join(home, "evueditout")
 	if err := os.MkdirAll(outDir, 0755); err != nil {
 		return fmt.Errorf("create output directory: %w", err)
 	}
@@ -201,6 +208,7 @@ func writeDamageOutputs(outDir, base, source string, conf float64, model string,
 	annotatedName := base + "-annotated.jpg"
 	report := damageReport{
 		Version:             "1.0",
+		Answer:              damageAnswer(summary, len(detections)),
 		Source:              source,
 		Model:               model,
 		ConfidenceThreshold: conf,
@@ -235,6 +243,56 @@ func writeDamageOutputs(outDir, base, source string, conf float64, model string,
 	fmt.Fprintf(stdout, "%s: %s\n", source, describeDamage(summary, len(detections)))
 	fmt.Fprintf(stdout, "Created %s\nCreated %s\n", jsonOut, annotatedOut)
 	return nil
+}
+
+// damageAnswer is the short sentence shown as the job answer for a finished photo.
+func damageAnswer(summary map[string]int, total int) string {
+	if total == 0 {
+		return "No visible damage was detected. Automated results need human review."
+	}
+	return fmt.Sprintf("Detected %d damage region(s): %s. Automated results need human review.", total, strings.Replace(describeDamage(summary, total), fmt.Sprintf("%d detection(s): ", total), "", 1))
+}
+
+// expandTilde turns a leading "~" or "~/" into the user's home directory. Other
+// paths, including "~name", are returned unchanged.
+func expandTilde(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return filepath.Join(home, strings.TrimPrefix(path, "~"))
+}
+
+// pinDamageRuntime records where the damage runtime and weights live under the
+// real home directory. The server later points HOME at its data directory, which
+// would otherwise hide them; explicit EVU_DAMAGE_* settings are left alone.
+func pinDamageRuntime(home string) {
+	base := filepath.Join(home, ".local", "share", "evuedit")
+	if os.Getenv("EVU_DAMAGE_PYTHON") == "" && os.Getenv("EVU_DAMAGE_VENV") == "" {
+		candidate := filepath.Join(base, "damage-venv", "bin", "python")
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			_ = os.Setenv("EVU_DAMAGE_PYTHON", candidate)
+		}
+	}
+	if os.Getenv("EVU_DAMAGE_WEIGHTS") == "" {
+		candidate := filepath.Join(base, "damage-models", "trained.pt")
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			_ = os.Setenv("EVU_DAMAGE_WEIGHTS", candidate)
+		}
+	}
+}
+
+// damageRuntimeAvailable reports whether this machine has the Python runtime and
+// default model weights, so the server only advertises the module when it can run.
+func damageRuntimeAvailable() bool {
+	if _, err := findDamagePython(); err != nil {
+		return false
+	}
+	_, err := findDamageWeights("")
+	return err == nil
 }
 
 func describeDamage(summary map[string]int, total int) string {
@@ -356,7 +414,7 @@ func findDamageWeights(flagValue string) (string, error) {
 }
 
 func printDamageHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: evuedit --module evudamage --file <photo> --output <name> [--conf 0.25] [--weights <trained.pt>]")
+	fmt.Fprintln(w, "Usage: evuedit --module evudamage --file <photo> --output <name> [--conf 0.25] [--output-dir <dir>] [--weights <trained.pt>]")
 	fmt.Fprintln(w, "       evuedit --module evudamage --input-dir <folder> [--conf 0.25]")
 	fmt.Fprintln(w, "Detect visible vehicle body damage (dent, scratch, crack, shattered_glass, broken_lamp, flat_tire).")
 	fmt.Fprintln(w, "Writes <name>.json and <name>-annotated.jpg under ~/evueditout. Results are assistive and need human review.")

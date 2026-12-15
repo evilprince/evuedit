@@ -102,6 +102,9 @@ func runServer(args []string, stdout, stderr io.Writer) error {
 			}
 		}
 	}
+	if originalHome, err := os.UserHomeDir(); err == nil {
+		pinDamageRuntime(originalHome)
+	}
 	if err := os.Setenv("HOME", absDataDir); err != nil {
 		return fmt.Errorf("set server home directory: %w", err)
 	}
@@ -666,6 +669,9 @@ func (s *jobService) capabilities(w http.ResponseWriter) {
 			if !enabled {
 				continue
 			}
+		}
+		if module.Name == "evudamage" && !damageRuntimeAvailable() {
+			continue // advertised only when this server has the damage runtime and weights
 		}
 		definitions, err := loadPlannerTools(module.Name)
 		if err != nil {
@@ -1293,7 +1299,11 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 			if ext == "" {
 				ext = ".jpg"
 			}
-			options["output"], _ = json.Marshal("output" + ext)
+			outputName := "output" + ext
+			if module == "evudamage" {
+				outputName = "output" // evudamage appends .json and -annotated.jpg itself
+			}
+			options["output"], _ = json.Marshal(outputName)
 			properties = append(properties, "output")
 		}
 	}
@@ -1329,6 +1339,12 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 			if key == "output" {
 				if filepath.Base(typed) != typed || typed == "." || typed == ".." || strings.ContainsAny(typed, `/\\`) {
 					return nil, errors.New("output must be a filename only")
+				}
+				if module == "evudamage" {
+					switch strings.ToLower(filepath.Ext(typed)) { // a base name, not a file name
+					case ".jpg", ".jpeg", ".png", ".webp", ".json":
+						typed = strings.TrimSuffix(typed, filepath.Ext(typed))
+					}
 				}
 				typed = jobID + "-" + typed
 			}

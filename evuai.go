@@ -35,7 +35,7 @@ var plannerModules = []plannerModule{
 	{Name: "evumotion", Description: "Create a short animated portrait video from a still image, headline, and motion template."},
 	{Name: "evuads", Description: "Generate image assets for Google Ads campaign types, with optional logo assets."},
 	{Name: "evumarketing", Description: "Use Google Ads to list accounts, query metrics, explicitly upload requested assets, or reject a pending local asset batch and request a new creative brief."},
-	{Name: "evudamage", Description: "Detect visible vehicle body damage (dent, scratch, crack, shattered glass, broken lamp, flat tire) in car photos and write a colour-coded annotated image plus a JSON report; one photo or a folder. Results are assistive and need human review."},
+	{Name: "evudamage", Description: "Detect visible vehicle body damage (dent, scratch, crack, shattered glass, broken lamp, flat tire) in car photos and write a colour-coded annotated image with numbered boxes plus a JSON report. Takes one vehicle photo per server job (CLI can also scan a folder). Use it for requests to inspect, check, assess or find damage on a car, truck or other vehicle photo; it does not edit the photo or estimate repair cost. Results are assistive and need human review."},
 	{Name: "evuinference", Description: "Use enabled inference capabilities for text-to-image generation, image editing from an input image and prompt, and text/data extraction or transformation from supplied text: extract structured fields, summarize, classify, clean, normalize, translate, rewrite, or generate text. Text-only capabilities cannot read or OCR raw PDF files or local paths. Task/input contracts and limits are server-configured; provider, model, endpoints, and credentials stay server-side."},
 }
 
@@ -49,7 +49,7 @@ var plannerAgents = []plannerAgent{
 	{Name: "image", Description: "Edit, compose, resize, and prepare image assets.", Modules: []string{"evufilters", "evubgrm", "evuthumb", "evuads"}},
 	{Name: "video", Description: "Create animated videos and apply video color presets.", Modules: []string{"preset", "evumotion"}},
 	{Name: "inference", Description: "Generate images or extract/transform text and structured data from supplied text using enabled server-configured inference capabilities. It can augment image/video tasks, but cannot open or OCR raw PDFs or local files.", Modules: []string{"evuinference"}},
-	{Name: "damage", Description: "Inspect vehicle photos for visible body damage and produce annotated images and reports.", Modules: []string{"evudamage"}},
+	{Name: "damage", Description: "Inspect a vehicle photo for visible body damage (dent, scratch, crack, shattered glass, broken lamp, flat tire) and return a numbered, colour-coded annotated image and a JSON report. Choose it when the user asks to check, detect or assess damage on a vehicle photo, not to edit or resize the photo.", Modules: []string{"evudamage"}},
 	{Name: "evumarketing", Description: "Manage Google Ads accounts and reporting through Google's API, with validation and approval before asset mutations.", Modules: []string{"evumarketing"}},
 }
 
