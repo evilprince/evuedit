@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"evuedit/internal/evumeta"
 )
 
 const (
@@ -670,6 +672,9 @@ func (s *jobService) capabilities(w http.ResponseWriter) {
 				continue
 			}
 		}
+		if module.Name == "evumeta" && !evumeta.Configured() {
+			continue // advertised only when this server has META_ACCESS_TOKEN
+		}
 		if module.Name == "evudamage" && !damageRuntimeAvailable() {
 			continue // advertised only when this server has the damage runtime and weights
 		}
@@ -1286,6 +1291,8 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 				ext = ".jpg"
 			} else if module == "evubgrm" {
 				ext = ".png"
+			} else if module == "evumeta" {
+				ext = ".json"
 			} else if module == "evuinference" {
 				ext = ".png"
 				if raw := options["capability"]; len(raw) > 0 {
