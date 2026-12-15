@@ -106,6 +106,8 @@ func (damageTool) RunContext(ctx context.Context, args []string, stdout, stderr 
 		return errors.New("--conf must be between 0.01 and 1")
 	}
 
+	// A planner or a quoted shell argument can leave a leading "~" unexpanded.
+	*input, *inputDir, *outputDir, *weights = expandTilde(*input), expandTilde(*inputDir), expandTilde(*outputDir), expandTilde(*weights)
 	files, bases, err := planDamageInputs(*input, *inputDir, *output)
 	if err != nil {
 		return err
@@ -249,6 +251,19 @@ func damageAnswer(summary map[string]int, total int) string {
 		return "No visible damage was detected. Automated results need human review."
 	}
 	return fmt.Sprintf("Detected %d damage region(s): %s. Automated results need human review.", total, strings.Replace(describeDamage(summary, total), fmt.Sprintf("%d detection(s): ", total), "", 1))
+}
+
+// expandTilde turns a leading "~" or "~/" into the user's home directory. Other
+// paths, including "~name", are returned unchanged.
+func expandTilde(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return filepath.Join(home, strings.TrimPrefix(path, "~"))
 }
 
 // pinDamageRuntime records where the damage runtime and weights live under the
