@@ -9,6 +9,8 @@ Each module directory contains one or more function tool definitions in strict J
 - `evumotion/tools.json`
 - `evuads/tools.json`
 - `evuinference/tools.json`
+- `evudamage/tools.json`
+- `evumeta/tools.json`
 
 The `evubgrm` schema describes local background removal with transparent PNG output. It documents single-file and folder modes, BiRefNet model selection, legacy U²-Net alternatives, and edge-refinement options so `evuai` can produce valid module arguments and CLI commands.
 

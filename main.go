@@ -31,6 +31,7 @@ var tools = []Tool{
 	marketingTool{},
 	inferenceTool{},
 	damageTool{},
+	metaTool{},
 }
 
 func main() {
