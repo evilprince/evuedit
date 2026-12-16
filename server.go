@@ -27,6 +27,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"evuedit/internal/evulinkedin"
 	"evuedit/internal/evumeta"
 )
 
@@ -675,6 +676,9 @@ func (s *jobService) capabilities(w http.ResponseWriter) {
 		if module.Name == "evumeta" && !evumeta.Configured() {
 			continue // advertised only when this server has META_ACCESS_TOKEN
 		}
+		if module.Name == "evulinkedin" && !evulinkedin.Configured() {
+			continue // advertised only when this server has LINKEDIN_ACCESS_TOKEN
+		}
 		if module.Name == "evudamage" && !damageRuntimeAvailable() {
 			continue // advertised only when this server has the damage runtime and weights
 		}
@@ -1291,7 +1295,7 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 				ext = ".jpg"
 			} else if module == "evubgrm" {
 				ext = ".png"
-			} else if module == "evumeta" {
+			} else if module == "evumeta" || module == "evulinkedin" {
 				ext = ".json"
 			} else if module == "evuinference" {
 				ext = ".png"
