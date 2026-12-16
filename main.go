@@ -32,6 +32,7 @@ var tools = []Tool{
 	inferenceTool{},
 	damageTool{},
 	metaTool{},
+	linkedinTool{},
 }
 
 func main() {

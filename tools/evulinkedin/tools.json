@@ -1,0 +1,248 @@
+[
+  {
+    "type": "function",
+    "name": "run_linkedin_ads",
+    "description": "Build an evuedit command for READ-ONLY LinkedIn Ads data through the LinkedIn Marketing API: list ad accounts, campaign groups, campaigns and creatives, get performance analytics (impressions, clicks, cost, conversions, leads) pivoted by campaign, creative, or member demographics with CTR, CPM and CPC, and compare two periods. It cannot create, edit, pause, or delete anything. Use it for questions about LinkedIn ad accounts and results. Use evumeta for Facebook or Instagram and evumarketing for Google Ads.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list_ad_accounts",
+            "get_ad_account",
+            "list_objects",
+            "get_object",
+            "get_analytics",
+            "compare_periods"
+          ],
+          "description": "list_ad_accounts: accounts the token can see. get_ad_account: one account. list_objects: campaign groups, campaigns, or creatives of an account. get_object: one object by ID. get_analytics: performance metrics by pivot. compare_periods: current vs previous period."
+        },
+        "account_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Numeric LinkedIn ad account ID; null for list_ad_accounts."
+        },
+        "object_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What list_objects or get_object reads; null for other actions.",
+          "enum": [
+            "campaign_groups",
+            "campaigns",
+            "creatives",
+            null
+          ]
+        },
+        "object_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Numeric campaign group, campaign, or creative ID for get_object; null otherwise."
+        },
+        "account_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "list_ad_accounts filter; null for all.",
+          "enum": [
+            "BUSINESS",
+            "ENTERPRISE",
+            null
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated statuses to keep, such as ACTIVE,PAUSED; null keeps all."
+        },
+        "campaign_group_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "list_objects campaigns: only this campaign group; null otherwise."
+        },
+        "campaign_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "list_objects creatives: only this campaign; null otherwise."
+        },
+        "pivot": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Analytics pivot: CAMPAIGN (default), CAMPAIGN_GROUP, CREATIVE, ACCOUNT, or a member demographic such as MEMBER_JOB_FUNCTION, MEMBER_INDUSTRY, MEMBER_SENIORITY, MEMBER_COUNTRY_V2; null uses CAMPAIGN.",
+          "enum": [
+            "ACCOUNT",
+            "CAMPAIGN_GROUP",
+            "CAMPAIGN",
+            "CREATIVE",
+            "SHARE",
+            "COMPANY",
+            "CONVERSION",
+            "SERVING_LOCATION",
+            "CARD_INDEX",
+            "PLACEMENT_NAME",
+            "IMPRESSION_DEVICE_TYPE",
+            "MEMBER_COMPANY_SIZE",
+            "MEMBER_INDUSTRY",
+            "MEMBER_SENIORITY",
+            "MEMBER_JOB_TITLE",
+            "MEMBER_JOB_FUNCTION",
+            "MEMBER_COUNTRY_V2",
+            "MEMBER_REGION_V2",
+            "MEMBER_COMPANY",
+            "MEMBER_DESIGNATED_MARKET_AREA",
+            null
+          ]
+        },
+        "time_granularity": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ALL for one total per row, or DAILY, MONTHLY, YEARLY for a trend; null means ALL.",
+          "enum": [
+            "ALL",
+            "DAILY",
+            "MONTHLY",
+            "YEARLY",
+            null
+          ]
+        },
+        "date_preset": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Analytics preset ending yesterday (this_month and year_to_date end today); null with no since/until means last_30d. Do not combine with since/until.",
+          "enum": [
+            "last_7d",
+            "last_14d",
+            "last_30d",
+            "last_90d",
+            "this_month",
+            "last_month",
+            "year_to_date",
+            null
+          ]
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Start date YYYY-MM-DD (current period for compare_periods); null otherwise."
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "End date YYYY-MM-DD; null means today for get_analytics."
+        },
+        "compare_since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "compare_periods only: previous period start YYYY-MM-DD; null otherwise."
+        },
+        "compare_until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "compare_periods only: previous period end YYYY-MM-DD; null otherwise."
+        },
+        "campaign_ids": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated campaign IDs to filter analytics; null for all."
+        },
+        "campaign_group_ids": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated campaign group IDs to filter analytics; null for all."
+        },
+        "metrics": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated LinkedIn metric names such as impressions,clicks,costInLocalCurrency,externalWebsiteConversions,oneClickLeads; null uses sensible defaults."
+        },
+        "page_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size; null uses LinkedIn's default."
+        },
+        "page_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "metadata.nextPageToken from a previous result; null for the first page."
+        },
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Server-managed output file name; always null in client requests."
+        },
+        "output_dir": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Server-managed output directory; always null in client requests."
+        }
+      },
+      "required": [
+        "action",
+        "account_id",
+        "object_type",
+        "object_id",
+        "account_type",
+        "status",
+        "campaign_group_id",
+        "campaign_id",
+        "pivot",
+        "time_granularity",
+        "date_preset",
+        "since",
+        "until",
+        "compare_since",
+        "compare_until",
+        "campaign_ids",
+        "campaign_group_ids",
+        "metrics",
+        "page_size",
+        "page_token",
+        "output",
+        "output_dir"
+      ],
+      "additionalProperties": false
+    },
+    "strict": true
+  }
+]
