@@ -225,6 +225,53 @@ Success:
 
 A multi-step proposal may include `steps`, each with agent/module/input reference/arguments for supported image-video workflows. Clients must still submit the workflow separately.
 
+#### Google Ads account clarification behavior
+
+Every account-dependent tool call must have a canonical ten-digit Google Ads customer ID. `login-customer-id`, when required for manager access, is separate and must never be treated as the target customer. The server validates the requested customer against the authenticated user's current Google connection before dispatching a query or mutation.
+
+The agent applies these rules:
+
+- **No accessible customer accounts:** do not run the account action. Return an actionable message to connect Google Ads or grant account access.
+- **Exactly one accessible account:** the planner may use it for the current request, but the readable answer must state the selected customer ID and available display name. This automatic choice is not carried into another request unless the user explicitly selects it.
+- **Multiple accounts:** if the request contains a unique accessible customer ID or unique exact account name among names returned by discovery, use that account. If names are unavailable, only an ID resolves the choice. If more than one account remains possible, do not run the operation; ask the user to choose by customer ID. Account names are labels, not identifiers.
+- **After user selection:** for the current account-dependent query/job, pass that customer ID explicitly. A named planner session may remember an explicit choice only for the same authenticated principal and same Google connection. Without a session, the client must provide the ID again. A new explicit choice replaces the previous one; the user may ask the agent to forget the selection.
+- **Before every operation:** revalidate selected account access. If the connection or access has changed, discard stale session context and ask the user to reconnect or choose from current options.
+
+For planner clients, account ambiguity is returned as a clarification, not as an executable suggestion. A future additive `clarification` object may accompany `plan.result`:
+
+```json
+{
+  "type": "plan.result",
+  "requestId": "req-125",
+  "output": "Which Google Ads account should I use?",
+  "clarification": {
+    "kind": "google_ads_account_selection",
+    "required": true,
+    "accounts": [
+      {"customerId": "1234567890", "resourceName": "customers/1234567890", "displayName": "Retail US"},
+      {"customerId": "2345678901", "resourceName": "customers/2345678901", "displayName": "Retail EU"}
+    ]
+  }
+}
+```
+
+`clarification` is a proposed additive response field, not part of the current server response implementation. Account candidates must be fetched for the current principal; never expose another user's accounts. Include `displayName` only when it was retrieved from the connected account; otherwise show the canonical ID. Never silently truncate a long account list: use a paged chooser or ask the user for an ID/search. For manager hierarchies, a child customer is a choice only when discovery confirms it is reachable through that connection; the manager ID remains request context. The client sends the selected ID in a subsequent planner request (reuse the same session only when the user wants the selection remembered), then submits the returned suggestion as a normal job. The planner endpoint remains suggestion-only.
+
+**Behavioral test cases for EVU-024:**
+
+| Scenario | Expected behavior |
+| --- | --- |
+| No accessible accounts | Action is not submitted; user receives connect/access guidance |
+| One accessible account | Current operation may use it; answer identifies its ID/name; selection is not globally remembered |
+| Several accounts, no account specified | Clarification lists only current user's options; no query or mutation is submitted |
+| Exact customer ID supplied and accessible | That ID is passed to the operation |
+| Unknown, malformed, or inaccessible ID | Reject before Ads operation and explain account is unavailable |
+| Duplicate names or vague “main account” reference | Ask for customer ID; do not infer by ranking or model guess |
+| Explicit choice then follow-up in same session | Reuse only within same principal and Google connection, after revalidation |
+| Selection reused by another principal/session/connection | Do not reuse it |
+| Access revoked after selection | Clear stale context and request reconnect or a new accessible selection |
+| MCC manager ID vs target customer ID | Keep `login-customer-id` separate; operate only on accessible target customer |
+
 Failure messages use `type: "plan.error"`, `requestId` when available, and `error` text. Prompt/schema limits, invalid agent constraints, or unavailable planner configuration can cause failure.
 
 ### Caller-defined tools (`suggest`)
@@ -339,9 +386,13 @@ The SDK must not contain the server admin credential in browser or end-user appl
 
 These resources are architectural needs for the product roadmap. Exact paths, payloads, auth, and lifecycle need a separate contract review before implementation.
 
-### User platform connections
+### Google OAuth and user identity handoff (ownership decided; broker contract pending)
 
-A future account-linking API or qrtechno.com identity handoff must support connect, callback, list connection status, refresh/reconnect, and revoke for Google, Meta, and LinkedIn. It must bind each external credential to an authenticated Evuedit user, store credentials securely, and never return access/refresh tokens in API responses. Whether OAuth lives in qrtechno.com or Evuedit remains unresolved.
+qrtechno.com owns Google OAuth consent/callback, refresh-token custody, reconnect, and revoke, and issues the Evuedit user token. Evuedit SDK requests continue to send only `Authorization: Bearer <evuedit-token>`; SDK methods and job options must never carry Google access/refresh tokens or OAuth authorization codes.
+
+Before executing a Google Ads tool, the Evuedit server must validate the Evuedit token and resolve its stable qrtechno user subject using a trusted server-to-server contract. It then obtains delegated short-lived Google Ads access for that subject from qrtechno.com, or calls a QRTechno proxy that performs the Google API request. Refresh credentials stay at qrtechno.com; delegated access uses only the `https://www.googleapis.com/auth/adwords` scope. The server must not accept a caller-supplied user ID as the identity authority, and must not return/log tokens. QRTechno and Evuedit must still agree on the exact broker/proxy endpoint, service authentication, claims/audience, cache lifetime, errors, and availability behavior before implementation (EVU-023).
+
+Evuedit may expose a user-scoped connection-status operation once the QRTechno contract is defined. OAuth connect/callback, refresh, and revoke are performed by qrtechno.com, not by the Evuedit SDK. Other platform OAuth owners are outside this EVU-001 decision.
 
 ### PDF extraction
 
@@ -357,7 +408,7 @@ After first release, a scheduling resource will be needed for Facebook, Instagra
 
 ## 12. API decisions still required
 
-1. Whether qrtechno.com owns OAuth linking and issues signed identity assertions, or Evuedit owns platform OAuth callbacks.
+1. The Google OAuth owner is qrtechno.com. The remaining integration decision is the exact trusted handoff: identity validation plus short-lived Google access-token broker, or a QRTechno Google Ads proxy; agree service authentication, scopes/audience, cache lifetime, errors, and availability.
 2. Whether `/v1` should have a published OpenAPI document generated from the same request/response schemas and whether both SDKs should be generated or maintained manually.
 3. Compatibility/deprecation policy and stable error code guarantees.
 4. Pagination/filtering conventions for future account lists, reports, and scheduled posts.

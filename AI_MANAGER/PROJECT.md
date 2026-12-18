@@ -124,7 +124,8 @@ The repository already implements or documents the following baseline. This list
 ### FR-7: Google Ads (`evumarketing`) and creative assets (`evuads`)
 
 - `evuads` shall generate Google Ads image assets from supported source images and versioned size catalogs.
-- `evumarketing` shall use configured Google OAuth credentials and Google Ads API v26 to list accessible customers and execute read-only GAQL queries.
+- `evumarketing` shall resolve the authenticated user's Google Ads authorization through the QRTechno-owned OAuth/delegation contract and Google Ads API v26 to list accessible customers and execute read-only GAQL queries. Google Ads access is limited to the required `https://www.googleapis.com/auth/adwords` scope. The current operator-wide environment credential is a legacy implementation detail, not the target multi-user flow.
+- Account-dependent Google Ads actions shall use an account accessible through the authenticated user's current Google connection. If more than one account matches or the request is ambiguous, the agent shall ask the user to choose and shall not run the action until the choice is resolved. A remembered choice shall be scoped to the user's named planner session and Google connection, not shared across sessions or users, and access shall be revalidated on every operation.
 - Cost values in micros shall be identified and converted for human-readable output where applicable.
 - Asset mutation shall support validation before application. Any action that uploads to Google Ads shall be selected only for an explicit upload/submit intent and shall communicate that submission applies the validated operation.
 - Generated assets may be prepared in a local session, then explicitly submitted or rejected; rejection may remove only the recorded local generated files and must not delete remote account assets.
@@ -182,7 +183,7 @@ The repository already implements or documents the following baseline. This list
 | Server processing | server deployment, server auth token, persistent data directory, installed module dependencies |
 | Client integration | reachable server URL, client token, matching client package/API behavior |
 | Workflow submission | server job support plus supported image/video module schemas and media-compatible step ordering |
-| Google account/metrics/asset actions | Google OAuth client ID/secret and refresh token, Ads scope/permissions, API v26 access, optional MCC ID; image upload also depends on `evuads` and source files |
+| Google account/metrics/asset actions | Active Evuedit token mapped to a QRTechno user, QRTechno-owned Google Ads authorization/delegation, Ads scope/permissions, API v26 access, optional MCC ID; image upload also depends on `evuads` and source files |
 | Meta queries | valid user-authorized Meta access token and required permissions; access also requires a valid Evuedit token |
 | LinkedIn Ads | LinkedIn integration implementation, user authorization, and required API permissions; this is a documented product goal but not current documented repository capability |
 | PDF extraction | PDF extraction/OCR capability and supported PDF input; repository docs currently describe text processing of already-extracted text rather than raw PDF parsing |
@@ -219,7 +220,7 @@ The repository already implements or documents the following baseline. This list
 4. First release goals include image generation/editing, video generation, damage detection, PDF extraction, and Google/Facebook/LinkedIn Ads tools. Scheduled social posts are planned after first release. Current repository documentation does not yet establish that all first-release goals are implemented.
 5. Local CLI use and hosted server use are both in scope, but have distinct execution, storage, and security behavior.
 6. External integrations are available only to users with an Evuedit token and are further gated by their own valid third-party authorization and permissions.
-7. Users will supply/authorize their own Google, Facebook, and LinkedIn access so agents can perform authorized platform tasks. The exact OAuth/credential UX remains to be designed.
+7. qrtechno.com owns Google OAuth consent, refresh-token custody, and revocation. It also issues Evuedit access tokens; the Evuedit server must map each validated token to the stable qrtechno user identity. Google credentials are not passed through the Node/Python SDK. The exact trusted server-to-server identity and short-lived Google access-token broker contract remains to be designed.
 8. Consequential external actions will have an approval policy; the user agrees this should be planned, but the exact approval flow and any spend caps remain undecided. An explicit upload request is the documented approval signal for current Google Ads asset uploads.
 9. Primary deployment for now is local CLI and a single self-hosted server. Managed multi-tenant/high-availability hosting is not a current assumption.
 
@@ -228,7 +229,7 @@ The repository already implements or documents the following baseline. This list
 1. What are the precise service targets for availability, queue latency, job duration, throughput, and recovery after restart? You indicated these targets are not known yet.
 2. What data retention and deletion guarantees apply to uploads, prompts, job outputs, planner sessions, logs, and CDN copies? You confirmed asset clearing is provided; define which asset types/surfaces this covers and whether deletion must propagate to Bunny or platform copies.
 3. What exact approval policy should govern external writes (asset upload, ad changes, future social posts): explicit natural-language intent, UI confirmation, or both? Are spend/budget caps required before any future campaign mutation?
-4. What user authorization experience and token lifecycle should qrtechno.com provide for Evuedit tokens and third-party Google/Facebook/LinkedIn credentials (connect, refresh, revoke, reconnect)?
+4. What exact server-to-server contract will qrtechno.com provide for Evuedit token validation/user identity and short-lived Google Ads access-token delegation (endpoint, service authentication, claims, error behavior, and availability)?
 5. Which specific Google, Facebook, and LinkedIn Ads actions are required in first release beyond currently documented account discovery, reporting, and Google asset upload?
 6. What PDF extraction behavior is expected (text extraction, OCR for scanned pages, structured field extraction, page-level evidence, file limits, and supported languages)?
 7. Which privacy, consent, data residency, and audit requirements apply in India and Germany?

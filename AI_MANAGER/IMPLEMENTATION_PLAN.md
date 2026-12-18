@@ -23,7 +23,7 @@ The plan assumes local CLI and one self-hosted server first. Node.js and Python 
 ### Required Google interaction flow
 
 1. User signs in to Evuedit using an Evuedit token issued through their qrtechno.com profile.
-2. User links Google Ads once through the approved OAuth ownership flow. Evuedit stores the refresh credential securely server-side, mapped to the authenticated Evuedit user. The Node/Python SDK transmits only the Evuedit bearer token for normal tool calls.
+2. User links Google Ads through qrtechno.com, which owns OAuth and refresh-token custody. The Node/Python SDK sends only the Evuedit bearer token; the Evuedit server resolves the QRTechno subject and obtains delegated short-lived access through the trusted backend broker/proxy contract.
 3. On a request such as “show my campaigns” or “upload these assets,” planner selects the relevant Google Ads tool. The server resolves the caller identity and linked Google credential before dispatch.
 4. If no Google account is linked, return a clear connect-Google action. If multiple customer accounts are accessible and the request does not identify one, return the available accounts and ask the user to choose; do not silently select one.
 5. User selects/provides a customer ID. The server verifies that it is accessible to the linked Google identity and, when configured, supplies the manager account as `login-customer-id`.
@@ -38,7 +38,7 @@ Milestones are release gates; they are not a requirement to execute every task s
 
 | Milestone | Outcome | Priority / exit condition |
 | --- | --- | --- |
-| M0 — Contract decisions | Resolve OAuth ownership, account-selection UX, deletion/approval rules, and first-release platform actions | Blocking decisions before implementing credential linking or consequential writes |
+| M0 — Contract decisions | Record the decided QRTechno OAuth ownership and resolve account-selection UX, deletion/approval rules, and first-release platform actions | EVU-001 ownership is decided; remaining M0 decisions block dependent implementation |
 | M1 — Google Ads read/reporting completeness | Direct campaign list and campaign detail/data tools with tests and docs | Must provide account discovery, ambiguity handling, list, detail, and metrics reporting |
 | M2 — User-scoped Google authorization | Connect/revoke Google account and resolve credentials by Evuedit identity | No per-user Ads action ships using one global server credential |
 | M3 — Google multi-step agent flow | Link check → account discovery/selection → list/detail/metrics or asset generation/validation/upload | Explicit action, correct account isolation, response usable by CLI/API clients |
@@ -59,7 +59,7 @@ Milestones are release gates; they are not a requirement to execute every task s
 | EPIC-06 — LinkedIn Ads | Deliver approved LinkedIn Ads capabilities | EVU-044 | EVU-004 and user-scoped platform auth | Can run alongside EPIC-05 after shared auth boundary is ready |
 | EPIC-07 — Platform entitlement and success measurement | Consistent Evuedit entitlement and first-release acceptance reporting | EVU-045–046 | Platform auth and applicable Ads epics | EVU-045 follows platform adapters; EVU-046 can define measurements earlier but final verification follows them |
 | EPIC-08 — Scheduled social publishing (later release) | Durable scheduling and publish/status lifecycle for Meta and LinkedIn | EVU-050–053 | Post-first-release; EPIC-00 policy and platform auth | Meta and LinkedIn adapter work can proceed in parallel after shared scheduler contract and scheduler are ready |
-| EPIC-09 — Release readiness and lifecycle | SDK/API parity, data cleanup, regional security readiness, release verification | EVU-060–063 | Relevant feature epics; product decisions for retention/privacy | Documentation/contract alignment can proceed as APIs stabilize; final release verification is last |
+| EPIC-09 — Release readiness and lifecycle | SDK/API parity, data cleanup, regional security readiness, Markdown linting, release verification | EVU-060–064 | Relevant feature epics; product decisions for retention/privacy | Documentation/contract alignment and lint setup can proceed as APIs stabilize; final release verification is last |
 
 **How to add an epic:** assign a stable `EPIC-NN` ID, state its outcome, scope, owner, dependencies, and parallel workstreams in this register, then add uniquely identified `EVU-NNN` child tasks with the task template below. Keep tasks small enough for an independent review and test cycle. Add only cross-epic blocking dependencies to the epic register; record detailed dependencies on each child task.
 
@@ -85,23 +85,23 @@ Resolve the product and integration contracts that block secure implementation. 
 
 #### EVU-001: Define Google OAuth ownership and identity handoff
 
-- **Description:** Decide whether qrtechno.com or Evuedit owns Google OAuth authorization/callbacks. Specify how an Evuedit token maps to a stable user ID and how linked credentials are provisioned/revoked. Define development and self-hosted setup.
+- **Description:** Record the approved ownership decision: qrtechno.com owns Google OAuth consent/callback, refresh-token custody, reconnect, revoke, and Evuedit user-token issuance. Define the server identity/delegated-access handoff boundary and explicitly leave QRTechno endpoint/auth details to EVU-023.
 - **Expected files/modules:** `AI_MANAGER/PROJECT.md`, `AI_MANAGER/ARCHITECTURE.md`, `AI_MANAGER/API_SPEC.md`, `AI_MANAGER/DATABASE.md`.
 - **Dependencies:** None.
-- **Acceptance criteria:** Decision record names OAuth owner, callback/identity trust model, token refresh/revocation responsibility, required Google scopes, and credential handoff; no OAuth secret is passed via normal SDK job arguments.
+- **Acceptance criteria:** This decision is recorded in PROJECT, ARCHITECTURE, DATABASE, and API_SPEC: QRTechno owns OAuth and refresh-token custody; Evuedit validates the QRTechno-issued Evuedit token to a stable user subject; server-to-server broker/proxy obtains delegated Google Ads access; SDK calls send only the Evuedit token; Google OAuth secrets never enter prompts, tool arguments, SDK request bodies, or logs. EVU-023 owns the exact endpoint/protocol contract.
 - **Unit tests:** Not applicable to decision record.
 - **Integration tests:** Not applicable; document a future mocked OAuth acceptance flow.
-- **Definition of done:** Product and engineering approve the contract and linked documents agree.
+- **Definition of done:** Product-owner direction is captured consistently in the linked docs; remaining endpoint-level contract is assigned to EVU-023. This decision task is complete.
 
 #### EVU-002: Define Ads account selection and ambiguity behavior
 
-- **Description:** Specify how CLI/server flows select a customer after account discovery, how the agent asks for a choice, and whether selection is per-request or optionally remembered per session.
+- **Description:** Define deterministic Google Ads customer selection, zero/one/multiple-account behavior, account ID canonicalization, planner clarification, and optional session-scoped selection after discovery.
 - **Expected files/modules:** `AI_MANAGER/PROJECT.md`, `AI_MANAGER/API_SPEC.md`, `AI_MANAGER/ARCHITECTURE.md`.
 - **Dependencies:** EVU-001.
-- **Acceptance criteria:** Contract specifies zero, one, and multiple accessible-account behavior; selection is never silently inferred when ambiguous; account access is revalidated before each operation.
-- **Unit tests:** Not applicable to decision record.
-- **Integration tests:** Not applicable; list scenarios in API contract.
-- **Definition of done:** Decision is approved and API flow is documented for CLI and server clients.
+- **Acceptance criteria:** Contract defines zero, one, and multiple accessible-account behavior; only an exact accessible ID or unique exact name resolves an account; ambiguity never executes a tool; one-account default is transparent; explicit choices are scoped to the authenticated principal, named session, and Google connection; access is revalidated before every operation; manager context is distinct from target customer ID.
+- **Unit tests:** Not applicable to this decision-only task. Required selection-policy unit cases are listed for EVU-024 in `API_SPEC.md`.
+- **Integration tests:** Not applicable to this decision-only task. Required planner/account-resolution scenarios are listed for EVU-024 in `API_SPEC.md`.
+- **Definition of done:** Decision and behavioral test matrix are documented for CLI and server flows; this contract task is complete.
 
 #### EVU-003: Define external action confirmation and audit requirements
 
@@ -179,11 +179,11 @@ Provide reliable, focused Google Ads account/campaign reporting tools with regre
 
 ### EPIC-02 — User-scoped Google authorization
 
-Move from operator-wide Google credentials to a securely linked credential for the authenticated Evuedit user.
+Move from operator-wide Google credentials to QRTechno-owned user authorization resolved for the authenticated Evuedit principal.
 
 #### EVU-020: Define and add user identity context to server principals
 
-- **Description:** Extend authenticated request context so issued Evuedit tokens map to a stable user/client identity suitable for resolving connected platform accounts. Keep the admin principal separate.
+- **Description:** Extend authenticated request context so QRTechno-issued Evuedit tokens resolve to a stable QRTechno user subject suitable for provider authorization. Keep the server admin principal separate and retain compatibility only for explicitly supported local/self-hosted tokens.
 - **Expected files/modules:** `server.go`, `server_tokens.go`, token/user identity model in `AI_MANAGER/DATABASE.md`, middleware tests.
 - **Dependencies:** EVU-001.
 - **Acceptance criteria:** Every authenticated user request has an unambiguous principal ID; existing token hash/expiry/revocation checks remain; legacy tokens have a documented migration/backfill behavior; admin cannot be mistaken for an end-user identity.
@@ -191,24 +191,24 @@ Move from operator-wide Google credentials to a securely linked credential for t
 - **Integration tests:** Authenticated HTTP and WebSocket requests resolve the same identity and job ownership is preserved.
 - **Definition of done:** Identity contract works for existing tokens without exposing token values or breaking job isolation.
 
-#### EVU-021: Implement secure Google account linking
+#### EVU-021: Integrate the QRTechno Google authorization broker
 
-- **Description:** Implement the approved OAuth flow for Google Ads read/write scope, including state/CSRF validation, callback, code exchange, refresh credential storage, reconnect, and revoke. If qrtechno.com owns OAuth, implement only the agreed trusted identity/credential handoff instead.
+- **Description:** Integrate the QRTechno-owned Google OAuth handoff. Evuedit must not implement Google's user consent/callback or store Google refresh tokens. Implement only the agreed server-to-server broker/proxy client, scoped identity binding, connection metadata/status, and safe failure handling.
 - **Expected files/modules:** New `internal/platformauth/google` or equivalent; `server.go`/new auth handlers; `DATABASE.md`; `API_SPEC.md`; deployment secret/key configuration.
 - **Dependencies:** EVU-001, EVU-020.
-- **Acceptance criteria:** Connection is associated with authenticated Evuedit user; credentials encrypted at rest; refresh token never returned/logged; state and redirect URI validated; disconnect revokes/deletes local credential according to policy; reconnect replaces credentials safely.
-- **Unit tests:** State validation, code-exchange errors, encryption/decryption, refresh expiry/error, callback replay and credential ownership.
-- **Integration tests:** Mock Google OAuth endpoints and callback; verify full connect → status → refresh → revoke flow with two users isolated.
-- **Definition of done:** Approved OAuth owner flow works in local/self-hosted deployment and security review passes.
+- **Acceptance criteria:** QRTechno remains authoritative for Google consent and refresh-token lifecycle; Evuedit authenticates service-to-service, binds delegated access to the validated Evuedit principal, receives only the agreed delegated short-lived access or proxy result, and never persists/returns the Google refresh token. Connection status and revocation state are available without exposing credentials.
+- **Unit tests:** Broker request authentication, subject binding, delegated-token expiry/cache behavior, not-connected/revoked/timeout errors, and secret redaction.
+- **Integration tests:** Mock QRTechno identity/broker endpoints and Google Ads API; verify two Evuedit users receive isolated delegated authorization and QRTechno retains refresh/revoke ownership.
+- **Definition of done:** QRTechno handoff works in the self-hosted deployment and security review confirms Evuedit never owns user refresh tokens.
 
 #### EVU-022: Replace global Google client with per-user credential resolver
 
 - **Description:** Construct Google Ads clients from the authenticated principal's linked credential; retain environment credentials only for explicitly documented local CLI/development mode or remove them per migration decision.
 - **Expected files/modules:** `internal/evumarketing/client.go`, `marketing.go`, server tool invocation/context, new credential repository interface and tests.
 - **Dependencies:** EVU-020, EVU-021.
-- **Acceptance criteria:** Server Ads calls resolve the caller's Google credential; unlinked user gets actionable connect error; one user's token cannot access another user's customer ID/connection; OAuth token refresh is automatic and secret redacted.
-- **Unit tests:** Resolver success, not linked, revoked, refresh failure, credential isolation, MCC configuration.
-- **Integration tests:** Two authenticated users map to different mocked Google access tokens; requests carry only the correct user's bearer token and customer-manager header.
+- **Acceptance criteria:** Server Ads calls resolve the caller's Google authorization through QRTechno; unlinked/revoked users get actionable errors; one user's authorization cannot be used for another principal; short-lived access is refreshed/delegated through QRTechno and secret material is redacted.
+- **Unit tests:** Broker resolver success, not linked, revoked, delegated-token expiry, timeout, credential isolation, and MCC configuration.
+- **Integration tests:** Two authenticated users map to different mocked QRTechno subjects/access grants; requests use the correct delegated authorization and customer-manager header.
 - **Definition of done:** All server Ads tools use the caller-scoped client; no silent fallback to a shared operator token in user-facing mode.
 
 #### EVU-023: Add platform connection APIs and SDK methods
@@ -216,7 +216,7 @@ Move from operator-wide Google credentials to a securely linked credential for t
 - **Description:** Expose the agreed account connect/status/revoke handoff through API and add matching Node/Python client methods only for non-secret-safe operations. Avoid returning OAuth refresh/access tokens to SDK callers.
 - **Expected files/modules:** `server.go` or auth handlers, `packages/node-client/src/index.js`, `packages/node-client/types/index.d.ts`, Python `client.py`, tests, `AI_MANAGER/API_SPEC.md`.
 - **Dependencies:** EVU-001, EVU-020, EVU-021.
-- **Acceptance criteria:** API returns provider, linked account metadata, scopes/status, and authorization URL or trusted handoff state; secrets are omitted; connect/revoke are authenticated and user-scoped; SDKs expose parity or document intentional differences.
+- **Acceptance criteria:** SDK-safe APIs return provider connection metadata/status only. Google connect/revoke UI and OAuth endpoints remain QRTechno-owned. Evuedit server uses the approved backend broker contract; secrets are omitted; account status is scoped to the authenticated principal; SDKs expose parity or document intentional differences.
 - **Unit tests:** URL/state validation and client response mapping in both SDKs.
 - **Integration tests:** Mock server verifies auth, ownership, expiry, no token leakage, and cross-SDK response shape.
 - **Definition of done:** Contract and both SDKs agree; API docs and package examples are updated.
@@ -429,12 +429,22 @@ Align contracts, SDKs, cleanup guarantees, regional security review, and release
 - **Integration tests:** Deployment configuration checks and credential isolation tests.
 - **Definition of done:** Security review findings resolved or formally accepted before regional release.
 
+#### EVU-064: Add Markdown linting to project checks
+
+- **Description:** Select and configure a Markdown linter for repository documentation, provide a repeatable local command, and add it to the appropriate CI or release checks.
+- **Expected files/modules:** Markdown linter configuration, dependency or tool-version declaration, CI/build checks, and `AI_MANAGER/TECHNICAL_GUIDELINES.md` or contributor documentation with the command.
+- **Dependencies:** None; coordinate with EVU-060 to align lint rules with the documented API and repository conventions.
+- **Acceptance criteria:** A pinned or otherwise reproducible linter checks maintained Markdown files; generated/vendor content is excluded intentionally; rules cover common formatting errors while supporting the repository's Markdown features; contributors can run the same check locally and CI fails on violations.
+- **Unit tests:** Not applicable to the linter itself; add a small fixture or documented check demonstrating that a known violation fails.
+- **Integration tests:** Run the linter over all maintained Markdown documentation and verify the CI/release workflow invokes it.
+- **Definition of done:** Markdown linting is documented, reproducible locally, clean across maintained docs, and enforced in automated checks.
+
 #### EVU-063: Release build and acceptance verification
 
 - **Description:** Build supported server/CLI artifacts and run acceptance scenarios for response generation, image upload, Google Ads account/campaign reporting, and enabled first-release platforms.
 - **Expected files/modules:** CI/build/release scripts, `TESTING.md`, docs, test fixtures and examples.
-- **Dependencies:** M1–M4 exit criteria; EVU-046; EVU-060; EVU-062.
-- **Acceptance criteria:** Clean build on supported targets; all relevant Go and SDK suites pass; mocked provider tests run in CI; optional live smoke checklist is safe and opt-in; acceptance measures meet approved thresholds.
+- **Dependencies:** M1–M4 exit criteria; EVU-046; EVU-060; EVU-062; EVU-064.
+- **Acceptance criteria:** Clean build on supported targets; all relevant Go and SDK suites pass; Markdown lint passes; mocked provider tests run in CI; optional live smoke checklist is safe and opt-in; acceptance measures meet approved thresholds.
 - **Unit tests:** Full relevant unit suites.
 - **Integration tests:** Server/client end-to-end jobs and mocked OAuth/Ads provider flows; no production mutation.
 - **Definition of done:** Release checklist signed off and limitations/configuration documented.
@@ -454,8 +464,8 @@ Align contracts, SDKs, cleanup guarantees, regional security review, and release
 
 ```mermaid
 flowchart LR
-    A[EVU-001 OAuth ownership] --> B[EVU-020 user identity]
-    A --> C[EVU-021 OAuth link]
+    A[EVU-001 QRTechno identity handoff] --> B[EVU-020 user identity]
+    A --> C[EVU-021 QRTechno broker integration]
     D[EVU-010 Google regression tests] --> E[EVU-011 campaign list]
     D --> F[EVU-012 campaign details]
     D --> G[EVU-013 metrics summary]
@@ -478,14 +488,15 @@ flowchart LR
     U --> V
     W[EVU-050 social lifecycle] --> X[EVU-051 scheduler] --> Y[EVU-052 Meta publishing]
     X --> Z[EVU-053 LinkedIn publishing]
+    AA[EVU-064 Markdown linting] --> AB[EVU-063 release verification]
 ```
 
 ## 8. Planning notes and open gates
 
 - Current Google standalone asset upload, accessible-customer listing, and generic GAQL are not blank-slate tasks; EVU-010 adds missing regression protection before extensions.
 - Campaign list and campaign details are partially possible today through hand-written GAQL. The plan adds dedicated safe tools because the product expects an AI agent to complete these common tasks reliably.
-- Google OAuth data should not be pushed from the Node/Python package into every request. The intended design is: SDK sends Evuedit token; server resolves user identity; server retrieves the user's encrypted Google credential; adapter obtains short-lived Google access tokens and calls Google Ads.
+- Google OAuth data should not be pushed from the Node/Python package into every request. The intended design is: SDK sends Evuedit token; server resolves the QRTechno user subject; server calls the QRTechno broker/proxy for delegated access; Google refresh-token custody stays with QRTechno.
 - The account chain should be explicit: discover accessible customer accounts → ask/receive selection if ambiguous → validate selected account → run campaign/reporting or asset operation against that account. Never pick an account solely from LLM inference.
 - The Google Ads first-release scope is account discovery, campaign list/detail/analytics, and standalone image asset upload. Full campaign creation/publishing remains deferred pending later approval and safety controls.
 - Facebook and LinkedIn Ads features need product-owner selection of exact operations and verified API/app access before their implementation tasks can be estimated confidently.
-- Service-level targets, data retention semantics, privacy requirements, API compatibility policy, and OAuth ownership remain gates noted in `PROJECT.md`, `ARCHITECTURE.md`, and `API_SPEC.md`.
+- Service-level targets, data retention semantics, privacy requirements, API compatibility policy, and the exact QRTechno broker protocol remain gates noted in `PROJECT.md`, `ARCHITECTURE.md`, and `API_SPEC.md`.

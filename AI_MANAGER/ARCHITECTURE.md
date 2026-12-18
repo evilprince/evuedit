@@ -58,7 +58,7 @@ flowchart TB
       QUEUE[Job queue and workflow coordinator]
       EXEC[Validated tool dispatcher]
       RESULTS[Job result and artifact service]
-      CRED[Per-user platform credential vault]
+      CRED[QRTechno identity and Google access broker]
     end
 
     subgraph Tools[Specialized tools and adapters]
@@ -131,9 +131,13 @@ Two credential classes must remain distinct:
 1. **Evuedit access token:** authenticates a user/client to Evuedit and gates access to enabled service capabilities.
 2. **Platform credentials:** user-authorized Google, Facebook/Meta, or LinkedIn credentials used only for that user's connected accounts and allowed scopes.
 
-The target server should resolve an Evuedit token to a stable internal client/user identity, then authorize both the requested capability and access to the linked platform credential. Platform tokens must not be accepted in prompts or ordinary tool arguments, sent to the model, or written to logs. For local CLI mode, users may continue to configure secrets in the local environment until a secure account-linking flow exists.
+**Ownership decision (EVU-001):** qrtechno.com owns Google OAuth consent, callback, refresh-token storage, reconnect, and revoke. qrtechno.com also issues the Evuedit user token. Evuedit does not collect Google passwords, OAuth authorization codes, or Google refresh tokens.
 
-Current-state limitation: Google Ads and Meta integration configuration is operator/environment scoped in the repository. Moving to per-user credentials requires a secure connect/callback, encrypted credential storage, refresh/revocation handling, and migration/deployment decisions. The architecture does not assume that this flow already exists.
+For each authenticated server request, Evuedit validates the Evuedit token with the agreed qrtechno trust mechanism and resolves it to a stable qrtechno user subject. When an Ads operation is dispatched, Evuedit uses a trusted server-to-server QRTechno credential-broker contract to obtain a short-lived Google Ads access token for that subject. The Google refresh token remains at qrtechno.com. Delegated access is limited to the Google Ads `https://www.googleapis.com/auth/adwords` scope. The short-lived access token is held only in process memory until expiry and is never returned to an SDK, sent to a model, included in tool arguments, or logged. If QRTechno instead proxies Google Ads requests, the adapter boundary may use that proxy without changing the client contract; the broker/proxy choice and endpoint schema are EVU-023 integration details.
+
+Node.js and Python SDKs send only the Evuedit bearer token for normal jobs. They must not accept or transmit Google OAuth secrets. The authenticated Evuedit identity, not a user ID supplied in request JSON, determines which QRTechno identity and Google authorization are used. Service-to-service authentication, token audience/scope, replay protection, timeout/error mapping, and caching rules must be defined in the QRTechno handoff contract.
+
+**Current-state limitation:** the repository validates locally issued Evuedit tokens and reads one operator-wide Google refresh token from environment variables. It does not yet validate QRTechno-issued tokens, resolve stable QRTechno user IDs, or call a QRTechno Google credential broker. The existing local CLI environment flow may remain as an explicit developer/self-hosted mode, but it must not silently serve authenticated multi-user server requests.
 
 ### 4.3 Planner, registry, and tool dispatcher
 
@@ -181,7 +185,7 @@ At minimum, data categories are:
 - Job state, timestamps, errors, event cursor, result metadata, and client ownership.
 - Uploaded inputs, intermediate files, generated outputs, and output expiry.
 - Planner session and pending local asset-batch state.
-- Per-user encrypted external platform credentials and authorization metadata (planned).
+- QRTechno user-subject/connection metadata needed by Evuedit; Google refresh credentials remain in QRTechno. Evuedit may cache short-lived Google access tokens in memory only (planned).
 - Audit records for sensitive reads and external write attempts/results (target requirement for platform mutations).
 
 Retention must be defined per category. Deleting a local generated asset, deleting an Evuedit job artifact, revoking a platform credential, and deleting an asset already uploaded to an external platform are different operations and must not be conflated. Bunny copies have their own retention/deletion behavior.
@@ -200,9 +204,20 @@ Retention must be defined per category. Deleting a local generated asset, deleti
 
 - **Report:** authenticated user asks for an account/metrics query; authorization resolves the user's Google connection; the adapter validates the customer ID and read-only GAQL; the response is normalized with cost micros clearly identified/converted.
 - **Asset upload:** source image is rendered by `evuads`; the Google adapter builds asset operations, runs validate-only, and only applies after the approved explicit upload action. It records caller, target account, validation and result status. It creates standalone account assets and does not create or publish a campaign.
-- Current repository behavior uses environment-provided credentials and a CLI/session flow; user-scoped credential resolution and persistent audit records are target work.
+- **Account selection:** discover accounts using the authenticated user's current Google connection; resolve an exact customer ID or a unique exact account name; when one account is available, it may be selected for the current operation but the response must name it. With multiple possible matches, pause and ask the user to choose. A user-selected account may be remembered only in the same named planner session, scoped by Evuedit principal and Google connection. Revalidate account accessibility immediately before every Ads operation. A saved choice is context only, never authorization. See `API_SPEC.md` for the clarification response contract and behavioral scenarios.
+- Current repository behavior uses environment-provided credentials and a CLI/session flow; it does not store selected Ads accounts. User-scoped credential resolution and persistent audit records are target work.
 
-### 5.3 PDF extraction and text transformation (planned first-release gap)
+### 5.3 Google Ads account selection
+
+1. The planner obtains accessible customer candidates through the current user's Google connection; manager context is kept separate from the target customer ID.
+2. The ten-digit customer ID (hyphens accepted in user input) is the canonical selection key. Display names are labels only and are usable only when returned by account discovery. Duplicate names, fuzzy names, or descriptions such as “my main account” do not identify an account unless the user has explicitly chosen one in the current session.
+3. Zero accessible customer accounts means no account-dependent operation is run; return a connect/access message. If exactly one account is accessible, it may be used for the current request, and the response must identify the customer ID and, when available, display name.
+4. If multiple accounts are possible and no exact unique ID/name is given, return a clarification with the options and wait for the user. Do not guess from account order, name similarity, spend, or model inference.
+5. An explicit user choice may be remembered only in the same named planner session, scoped to the authenticated Evuedit principal and Google connection. A fresh/stateless request must supply an account or go through discovery again. A user can replace or clear the remembered choice.
+6. Before every report, query, validation, or upload, revalidate that the selected customer is still accessible via the current Google connection. If authorization/account access has changed, clear the stale selection and ask the user to reconnect or choose an accessible account.
+7. A manager account ID used as `login-customer-id` is request context, not the target ad account. For manager hierarchies, only select a customer ID the connection can actually access; do not substitute the manager ID for a child account.
+
+### 5.4 PDF extraction and text transformation (planned first-release gap)
 
 1. User uploads a PDF to an authenticated job endpoint.
 2. Extraction component validates file type, size, page count, and supported document conditions.
@@ -210,7 +225,7 @@ Retention must be defined per category. Deleting a local generated asset, deleti
 4. Optional inference step transforms extracted text or returns structured fields with evidence/page references.
 5. Result includes readable answer, raw structured data, and optionally an extraction text artifact; temporary source/extraction artifacts follow retention policy.
 
-### 5.4 Future scheduled social post
+### 5.5 Future scheduled social post
 
 A future social post request should create a durable scheduled-publication record, not merely a long-running media job. A scheduler dispatches at the requested instant/time zone, an adapter verifies the user's connection and platform permissions, and status/audit records preserve attempt, success, retryable failure, or terminal failure. Cancellation and edits need explicit semantics. This flow is future scope and is not implemented by this architecture's current queue.
 
@@ -235,13 +250,13 @@ Never print access tokens, refresh tokens, client bearer tokens, Bunny passwords
 - Local CLI on macOS or Linux for creator workflows.
 - One self-hosted Evuedit server process with a local persistent data volume and bounded in-process queue.
 - Optional reverse proxy/TLS when accessed remotely; do not expose the privileged server/admin token to browser code or untrusted clients.
-- Hugging Face and advertising APIs accessed outbound from the server using configured credentials.
+- Hugging Face APIs accessed outbound using server configuration. For Google Ads, Evuedit obtains delegated short-lived access from qrtechno.com over a trusted server-to-server contract; QRTechno owns the Google OAuth refresh credential.
 - Optional Bunny Storage for generated image delivery.
-- qrtechno.com remains responsible for user profile/token acquisition unless a direct provisioning integration is separately designed.
+- qrtechno.com remains responsible for user profile, Evuedit token issuance, Google OAuth lifecycle, and refresh-token custody. The self-hosted Evuedit server requires the trusted identity/delegated-access integration described in EVU-023.
 
 ### Later scale-out boundary
 
-Multi-instance operation requires replacing or sharing local/in-memory state: durable queue/job state, distributed event delivery, shared artifact storage, session state, token/quota data, encrypted external credential store, and scheduler ownership. Do not increase replica count before those contracts are addressed.
+Multi-instance operation requires replacing or sharing local/in-memory state: durable queue/job state, distributed event delivery, shared artifact storage, session state, token/quota data, QRTechno broker integration configuration/cache invalidation, and scheduler ownership. Google refresh-token storage remains with QRTechno. Do not increase replica count before those contracts are addressed.
 
 ## 8. Architecture decisions and constraints
 
@@ -253,7 +268,8 @@ Multi-instance operation requires replacing or sharing local/in-memory state: du
 | Planner authority | Planner proposes tool calls; deterministic validation, authorization, approval, and execution remain in service code. |
 | Initial deployment | Local CLI plus single self-hosted server; no distributed architecture required for first release. |
 | Job execution | Bounded in-process queue and sequential execution as current baseline; durable scheduler is a separate future need for scheduled publishing. |
-| Platform auth | Target per-user platform authorization gated by Evuedit token; current server environment credentials are a gap to close before multi-user account actions. |
+| Google OAuth ownership | qrtechno.com owns Google OAuth and refresh-token custody; it issues Evuedit user tokens and provides trusted identity/delegated-access resolution to the server. Exact broker contract remains EVU-023. |
+| Platform auth | Target Google Ads requests are user-scoped through the QRTechno broker and gated by an Evuedit token; current server environment credentials remain local/development-only until migration. |
 | Platform writes | Google standalone asset upload is current; campaign publication is deferred. Social scheduling/publishing is post-first-release. |
 | Persistence | Local data directory for current self-hosted deployment; exact records, schema, retention, and credential encryption are specified in `DATABASE.md`. |
 
@@ -261,7 +277,7 @@ Multi-instance operation requires replacing or sharing local/in-memory state: du
 
 These choices need product/security input before implementation details are finalized:
 
-1. Should platform OAuth connections be initiated and stored by qrtechno.com, by the Evuedit server, or by an existing identity service? How does Evuedit receive a scoped identity assertion?
+1. What exact QRTechno server-to-server contract validates Evuedit tokens, resolves the stable user subject, and delegates Google Ads access: broker-issued short-lived token or proxied Google Ads request? What service authentication, audience/scope, timeout, and error semantics apply?
 2. What is the exact approval UX for advertising writes: confirmation in qrtechno.com, explicit CLI intent, or both? What actions require approval?
 3. Which PDF extractor/OCR runtime and supported page/language limits are required?
 4. What retention/deletion semantics apply to local job artifacts, Bunny copies, planner sessions, and externally uploaded platform assets?
