@@ -1,0 +1,225 @@
+[
+  {
+    "type": "function",
+    "name": "run_tiktok_ads",
+    "description": "Build an evuedit command for READ-ONLY TikTok Ads data through the TikTok Business API: list advertiser accounts, campaigns, ad groups and ads, get performance reports (spend, impressions, clicks, CTR, CPC, CPM, reach, video and conversion metrics) by campaign, ad group or ad, daily or total, and compare two periods. It cannot create, edit, pause, or delete anything. Use it for questions about TikTok ad accounts and results. Use evumeta for Facebook or Instagram, evulinkedin for LinkedIn and evumarketing for Google Ads.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "What to do. list_advertisers lists the accounts in TIKTOK_ADVERTISER_IDS; get_advertiser_info details one account; list_objects lists campaigns, adgroups or ads; get_insights returns a performance report; compare_periods compares two date ranges; list_report_options lists supported metrics and levels.",
+          "enum": [
+            "list_advertisers",
+            "get_advertiser_info",
+            "list_objects",
+            "get_insights",
+            "compare_periods",
+            "list_report_options"
+          ]
+        },
+        "advertiser_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Numeric TikTok advertiser ID. Required except for list_advertisers and list_report_options."
+        },
+        "object_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "list_objects: campaigns, adgroups, or ads.",
+          "enum": [
+            "campaigns",
+            "adgroups",
+            "ads",
+            null
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "list_objects for campaigns only: ENABLE, DISABLE, or DELETE.",
+          "enum": [
+            "ENABLE",
+            "DISABLE",
+            "DELETE",
+            null
+          ]
+        },
+        "data_level": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Report level; null uses AUCTION_CAMPAIGN.",
+          "enum": [
+            "AUCTION_ADVERTISER",
+            "AUCTION_CAMPAIGN",
+            "AUCTION_ADGROUP",
+            "AUCTION_AD",
+            null
+          ]
+        },
+        "time_granularity": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "total (one row per ID for the whole range, default), day, hour, or lifetime (no dates).",
+          "enum": [
+            "total",
+            "day",
+            "hour",
+            "lifetime",
+            null
+          ]
+        },
+        "breakdowns": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional extra breakdown: country_code."
+        },
+        "date_preset": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Relative range; null uses last_30d when no since/until.",
+          "enum": [
+            "last_7d",
+            "last_14d",
+            "last_30d",
+            "last_90d",
+            "this_month",
+            "last_month",
+            "year_to_date",
+            null
+          ]
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Start date YYYY-MM-DD."
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "End date YYYY-MM-DD."
+        },
+        "compare_since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "compare_periods: previous period start YYYY-MM-DD."
+        },
+        "compare_until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "compare_periods: previous period end YYYY-MM-DD."
+        },
+        "campaign_ids": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated numeric campaign IDs to filter by."
+        },
+        "adgroup_ids": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated numeric ad group IDs to filter by."
+        },
+        "ad_ids": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated numeric ad IDs to filter reports by."
+        },
+        "metrics": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated metric keys such as spend, impressions, clicks, ctr, cpc, cpm, reach, video_play_actions, complete_payment. Null uses spend, impressions, clicks, ctr, cpc, cpm."
+        },
+        "fields": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "list_objects: comma-separated TikTok fields; null uses a sensible default."
+        },
+        "page": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page number from 1."
+        },
+        "page_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size (objects up to 100, reports up to 1000)."
+        },
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Always null; the server manages result files."
+        },
+        "output_dir": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Always null; the server manages result files."
+        }
+      },
+      "required": [
+        "action",
+        "advertiser_id",
+        "object_type",
+        "status",
+        "data_level",
+        "time_granularity",
+        "breakdowns",
+        "date_preset",
+        "since",
+        "until",
+        "compare_since",
+        "compare_until",
+        "campaign_ids",
+        "adgroup_ids",
+        "ad_ids",
+        "metrics",
+        "fields",
+        "page",
+        "page_size",
+        "output",
+        "output_dir"
+      ],
+      "additionalProperties": false
+    },
+    "strict": true
+  }
+]

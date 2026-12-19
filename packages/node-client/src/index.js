@@ -276,7 +276,7 @@ export class EvueditClient {
     if (userToken !== undefined && (typeof userToken !== 'string' || !userToken.trim())) throw new TypeError('userToken must be a non-empty string when provided');
     if (userToken !== undefined && (!this.adminToken || this.token !== this.adminToken)) throw new TypeError('userToken delegation requires a client configured with adminToken');
     if (session !== undefined && (typeof session !== 'string' || !session.trim())) throw new TypeError('session must be a non-empty string when provided');
-    if (agent !== undefined && !['image', 'video', 'inference', 'damage', 'meta', 'linkedin'].includes(agent)) throw new TypeError('agent must be image, video, inference, damage, meta, or linkedin when provided');
+    if (agent !== undefined && !['image', 'video', 'inference', 'damage', 'meta', 'linkedin', 'tiktok'].includes(agent)) throw new TypeError('agent must be image, video, inference, damage, meta, linkedin, or tiktok when provided');
     if (agent !== undefined && agents !== undefined) throw new TypeError('provide either agent or agents, not both');
     let agentList;
     if (typeof agents === 'string') {
@@ -287,8 +287,8 @@ export class EvueditClient {
       if (!Array.isArray(agents)) throw new TypeError('agents must be a comma-separated string or an array');
       agentList = agents;
     }
-    if (agentList && (agentList.length === 0 || agentList.some((name) => !['image', 'video', 'inference', 'damage', 'meta', 'linkedin'].includes(name)))) {
-      throw new TypeError('agents must contain image, video, inference, damage, meta, and/or linkedin');
+    if (agentList && (agentList.length === 0 || agentList.some((name) => !['image', 'video', 'inference', 'damage', 'meta', 'linkedin', 'tiktok'].includes(name)))) {
+      throw new TypeError('agents must contain image, video, inference, damage, meta, linkedin, and/or tiktok');
     }
     if (signal?.aborted) throw signal.reason ?? new Error('Planning request was aborted');
     const requestId = randomUUID();
