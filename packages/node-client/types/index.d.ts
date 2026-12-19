@@ -93,9 +93,9 @@ export interface PlanOptions {
   /** Optional caller-chosen conversation key, for example "campaign-42". */
   session?: string;
   /** Restrict planning to one agent. Omit to let OpenAI identify the agent. */
-  agent?: 'image' | 'video' | 'inference' | 'damage' | 'meta' | 'linkedin';
+  agent?: 'image' | 'video' | 'inference' | 'damage' | 'meta' | 'linkedin' | 'tiktok';
   /** Optional set of agents to consider. Accepts an array or comma-separated string; omit to let OpenAI choose. */
-  agents?: Array<'image' | 'video' | 'inference' | 'damage' | 'meta' | 'linkedin'> | string;
+  agents?: Array<'image' | 'video' | 'inference' | 'damage' | 'meta' | 'linkedin' | 'tiktok'> | string;
   modules?: string;
   model?: string;
   timeout?: number;
@@ -106,7 +106,7 @@ export interface PlanResult {
   requestId: string;
   output: string;
   /** Agents OpenAI selected for the request, including inference when needed. */
-  agents?: Array<'image' | 'video' | 'inference' | 'damage' | 'meta' | 'linkedin'>;
+  agents?: Array<'image' | 'video' | 'inference' | 'damage' | 'meta' | 'linkedin' | 'tiktok'>;
   /** Ordered image/video workflow plan when the request needs multiple modules. */
   steps?: WorkflowStep[];
 }
