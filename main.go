@@ -33,6 +33,7 @@ var tools = []Tool{
 	damageTool{},
 	metaTool{},
 	linkedinTool{},
+	tiktokTool{},
 }
 
 func main() {

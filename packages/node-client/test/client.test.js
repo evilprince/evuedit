@@ -121,7 +121,7 @@ test('plan rejects an unauthorized WebSocket handshake', async (t) => {
 
 test('plan only accepts supported agent names', async () => {
   const client = new EvueditClient({ baseURL: 'http://127.0.0.1:1', token: 'test-token' });
-  await assert.rejects(client.plan({ query: 'make an image', agent: 'social' }), /agent must be image, video, inference, damage, meta, or linkedin/);
+  await assert.rejects(client.plan({ query: 'make an image', agent: 'social' }), /agent must be image, video, inference, damage, meta, linkedin, or tiktok/);
 });
 
 test('plan accepts agent arrays including inference and returns selected agents', async (t) => {
@@ -191,10 +191,26 @@ test('plan accepts the linkedin agent', async (t) => {
   assert.deepEqual(result.agents, ['linkedin']);
 });
 
+test('plan accepts the tiktok agent', async (t) => {
+  const messages = [];
+  const fixture = await startSocketFixture((socket) => {
+    socket.on('message', (raw) => {
+      const message = JSON.parse(raw.toString());
+      messages.push(message);
+      socket.send(JSON.stringify({ type: 'plan.result', requestId: message.requestId, output: 'tiktok plan', agents: ['tiktok'] }));
+    });
+  });
+  t.after(fixture.close);
+
+  const result = await fixture.client.plan({ query: 'which TikTok campaigns had the lowest CPC last month', agent: 'tiktok' });
+  assert.equal(messages[0].agent, 'tiktok');
+  assert.deepEqual(result.agents, ['tiktok']);
+});
+
 test('plan rejects invalid or conflicting agent lists', async () => {
   const client = new EvueditClient({ baseURL: 'http://127.0.0.1:1', token: 'test-token' });
-  await assert.rejects(client.plan({ query: 'make an image', agents: [] }), /agents must contain image, video, inference, damage, meta, and\/or linkedin/);
-  await assert.rejects(client.plan({ query: 'make an image', agents: ['image', 'social'] }), /agents must contain image, video, inference, damage, meta, and\/or linkedin/);
+  await assert.rejects(client.plan({ query: 'make an image', agents: [] }), /agents must contain image, video, inference, damage, meta, linkedin, and\/or tiktok/);
+  await assert.rejects(client.plan({ query: 'make an image', agents: ['image', 'social'] }), /agents must contain image, video, inference, damage, meta, linkedin, and\/or tiktok/);
   await assert.rejects(client.plan({ query: 'make an image', agent: 'image', agents: ['video'] }), /provide either agent or agents/);
 });
 
