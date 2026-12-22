@@ -46,6 +46,26 @@ evuedit --module evuinference \
 
 Output is written to `~/evueditout`. On the server, submit a job with `module: "evuinference"`, no file upload, and `options` containing `prompt`, `width`, `height`, and `output`. The existing job API reports queued/running/succeeded/failed/canceled status, streams progress logs, returns a result file, and uploads generated images to Bunny when CDN credentials are configured.
 
+## Image to video (disabled by default)
+
+`image_to_video` turns one PNG, JPEG, or WebP image into an MP4 with sound, using `fal/MiniMax-H3-Realism-People-LoRA` through Hugging Face and fal-ai. The model's trigger word (`r34l1sm`) is added to your prompt automatically.
+
+**Read the license before enabling it.** The model follows the MiniMax H3 Community License: it is not licensed for use in the US, EU, UK or South Korea without a separate MiniMax license; commercial products must display "MiniMax H3"; written permission is needed above USD 20 million yearly revenue; impersonating a person without consent is prohibited; and public AI-generated video must be disclosed. A service that lets others generate video also needs safeguards and a way to report misuse, which `evuedit` does not provide.
+
+To enable it, copy `inference_capabilities.json`, set `"enabled": true` on `image_to_video`, and point `evuedit` at the copy:
+
+```sh
+export EVUEDIT_INFERENCE_REGISTRY=/absolute/path/to/my-capabilities.json
+export HF_TOKEN="..."
+evuedit --module evuinference --capability image_to_video --check
+evuedit --module evuinference --capability image_to_video \
+  --file cat.png --prompt "The cat starts to dance" --duration 5 --output dance.mp4
+```
+
+`--duration` is 4 to 15 seconds (default 5) and the resolution is 768P. The job is queued at the provider and can take several minutes; it gives up after 15 minutes. A job that times out may still finish and be billed. The submit is never retried. Video is not supported inside multi-step workflows yet. To use another fal video model, change `model`, `providerModelID`, `loraWeights`, `triggerWord` and `resolution` in the registry.
+
+This path has been tested only against a mock server, not the live provider.
+
 ## Long text generation: `generate_text`
 
 The long-text capability sends a chat-completion request to Hugging Face's OpenAI-compatible Inference Providers endpoint, using the model configured in [`inference_capabilities.json`](../../inference_capabilities.json). The default model is `Qwen/Qwen2.5-72B-Instruct`. The model and provider route are server-controlled. It accepts up to 32,000 prompt characters, limits generated output to 8,192 tokens, and writes the response as a `.txt` job result.
@@ -74,7 +94,7 @@ The embedded registry is the default. To change provider/model settings without 
 
 Run `evuedit --module evuinference --check` during deployment setup to query current Hugging Face model metadata and confirm that an image capability has the configured live provider mapping, or that a text capability has at least one live inference provider. This performs no generation request. Availability is checked again by the Hugging Face Hub before deploying a changed model/provider pair.
 
-Tool names and argument schemas (`generate_image`, `image_to_image`, `generate_text`) stay stable while the registry changes model configuration. Model access and provider availability can change; administrators should verify them when deploying a changed registry. HF Inference Providers usage is billed at the provider rate through the Hugging Face account; the adapters do not currently receive a reliable per-request charge amount, so job logs show `cost=not-reported` unless an `estimatedCostUSD` value is supplied in the registry.
+Tool names and argument schemas (`generate_image`, `image_to_image`, `image_to_video`, `generate_text`) stay stable while the registry changes model configuration. Model access and provider availability can change; administrators should verify them when deploying a changed registry. HF Inference Providers usage is billed at the provider rate through the Hugging Face account; the adapters do not currently receive a reliable per-request charge amount, so job logs show `cost=not-reported` unless an `estimatedCostUSD` value is supplied in the registry.
 
 ## Limits and tracking
 

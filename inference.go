@@ -48,6 +48,10 @@ type inferenceCapability struct {
 	Limits          inferenceLimits `json:"limits"`
 	LicenseNotes    string          `json:"licenseNotes"`
 	EstimatedCost   *float64        `json:"estimatedCostUSD"`
+	// Video capabilities only.
+	LoraWeights string `json:"loraWeights,omitempty"`
+	TriggerWord string `json:"triggerWord,omitempty"`
+	Resolution  string `json:"resolution,omitempty"`
 }
 
 type inferenceLimits struct {
@@ -69,6 +73,7 @@ type inferenceRequest struct {
 	Height      int     `json:"height"`
 	Temperature float64 `json:"temperature,omitempty"`
 	Image       []byte  `json:"-"`
+	Duration    int     `json:"duration,omitempty"` // seconds, video only
 }
 
 type inferenceTextRequest struct {
@@ -97,6 +102,9 @@ type inferenceProvider interface {
 type huggingFaceInferenceProvider struct {
 	client    *http.Client
 	routerURL string
+	// Test seams for the video queue.
+	pollInterval  time.Duration
+	allowVideoURL func(*url.URL) bool
 }
 
 type inferenceTool struct {
@@ -107,7 +115,7 @@ type inferenceUsageHookKey struct{}
 
 func (inferenceTool) Name() string { return "evuinference" }
 func (inferenceTool) Description() string {
-	return "generate images, edit input images, and generate long-form text through configured inference capabilities"
+	return "generate images, edit input images, turn images into video, and generate long-form text through configured inference capabilities"
 }
 func (tool inferenceTool) Run(args []string, stdout, stderr io.Writer) error {
 	return tool.RunContext(context.Background(), args, stdout, stderr)
@@ -117,10 +125,11 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 	fs := flag.NewFlagSet("evuinference", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	prompt := fs.String("prompt", "", "image description or text-generation prompt")
-	inputFile := fs.String("file", "", "source image for image_to_image")
+	inputFile := fs.String("file", "", "source image for image_to_image or image_to_video")
 	capabilityName := fs.String("capability", "generate_image", "configured inference capability")
 	width := fs.Int("width", 1024, "output width (256-1024, multiple of 64)")
 	height := fs.Int("height", 1024, "output height (256-1024, multiple of 64)")
+	duration := fs.Int("duration", 0, "video length in seconds for image_to_video (4-15, default 5)")
 	maxTokens := fs.Int("max-tokens", 8192, "maximum generated text tokens (1-8192)")
 	output := fs.String("output", "", "output filename written under ~/evueditout")
 	check := fs.Bool("check", false, "verify configured Hugging Face provider/model availability without generating output")
@@ -145,6 +154,8 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 	if *output == "" {
 		if capability.Task == "text-generation" {
 			*output = "generated-text.txt"
+		} else if capability.Task == imageToVideoTask {
+			*output = "generated-video.mp4"
 		} else {
 			*output = "generated-image.png"
 		}
@@ -153,8 +164,10 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 		defaultOutput := "generated-image.png"
 		if capability.Task == "text-generation" {
 			defaultOutput = "generated-text.txt"
+		} else if capability.Task == imageToVideoTask {
+			defaultOutput = "generated-video.mp4"
 		}
-		if strings.TrimSpace(*prompt) != "" || *width != 1024 || *height != 1024 || *maxTokens != 8192 || *output != defaultOutput {
+		if *duration != 0 || strings.TrimSpace(*prompt) != "" || *width != 1024 || *height != 1024 || *maxTokens != 8192 || *output != defaultOutput {
 			return errors.New("--check cannot be combined with generation options")
 		}
 		if err := verifyHuggingFaceProviderMapping(parent, capability); err != nil {
@@ -166,10 +179,13 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 	if capability.Task == "text-generation" {
 		return tool.runText(parent, capability, inferenceTextRequest{Prompt: *prompt, MaxTokens: *maxTokens}, *output, stdout)
 	}
-	request := inferenceRequest{Prompt: *prompt, Width: *width, Height: *height}
-	if capability.Task == "image-to-image" {
+	request := inferenceRequest{Prompt: *prompt, Width: *width, Height: *height, Duration: *duration}
+	if *duration != 0 && capability.Task != imageToVideoTask {
+		return errors.New("--duration is supported only for the image_to_video capability")
+	}
+	if capability.Task == "image-to-image" || capability.Task == imageToVideoTask {
 		if strings.TrimSpace(*inputFile) == "" {
-			return errors.New("--file is required for the image_to_image capability")
+			return fmt.Errorf("--file is required for the %s capability", capability.Name)
 		}
 		inputInfo, statErr := os.Stat(*inputFile)
 		if statErr != nil {
@@ -193,13 +209,17 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 			return fmt.Errorf("unsupported input image type %q; use PNG, JPEG, or WebP", mediaType)
 		}
 	} else if *inputFile != "" {
-		return errors.New("--file is supported only for the image_to_image capability")
+		return errors.New("--file is supported only for the image_to_image and image_to_video capabilities")
 	}
 	if err := validateInferenceRequest(capability, request); err != nil {
 		return err
 	}
-	if !safeInferenceFilename(*output) || strings.ToLower(filepath.Ext(*output)) != ".png" {
-		return errors.New("--output must be a PNG filename only")
+	wantExtension, kind := ".png", "PNG"
+	if capability.Task == imageToVideoTask {
+		wantExtension, kind = ".mp4", "MP4"
+	}
+	if !safeInferenceFilename(*output) || strings.ToLower(filepath.Ext(*output)) != wantExtension {
+		return fmt.Errorf("--output must be a %s filename only", kind)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -228,17 +248,19 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 	if hook, ok := parent.Value(inferenceUsageHookKey{}).(func(string, int64, int64)); ok {
 		hook(capability.Task, result.InputTokens, result.OutputTokens)
 	}
-	duration := time.Since(started)
+	elapsed := time.Since(started)
 	if err != nil {
-		fmt.Fprintf(stdout, "Inference failed: capability=%s provider=%s model=%s duration=%s cost=not-reported\n", capability.Name, capability.Provider, capability.Model, duration.Round(time.Millisecond))
+		fmt.Fprintf(stdout, "Inference failed: capability=%s provider=%s model=%s duration=%s cost=not-reported\n", capability.Name, capability.Provider, capability.Model, elapsed.Round(time.Millisecond))
 		return err
 	}
 	if int64(len(result.Image)) > capability.Limits.MaxOutputBytes {
 		return fmt.Errorf("inference output exceeds the configured %d-byte limit", capability.Limits.MaxOutputBytes)
 	}
-	pngData, err := normalizePNG(result.Image)
-	if err != nil {
-		return err
+	pngData := result.Image // MP4 bytes for video, already checked by the provider
+	if capability.Task != imageToVideoTask {
+		if pngData, err = normalizePNG(result.Image); err != nil {
+			return err
+		}
 	}
 	if int64(len(pngData)) > capability.Limits.MaxOutputBytes {
 		return fmt.Errorf("inference output exceeds the configured %d-byte limit", capability.Limits.MaxOutputBytes)
@@ -259,7 +281,11 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 		os.Remove(outputPath)
 		return fmt.Errorf("close output image: %w", err)
 	}
-	fmt.Fprintf(stdout, "Generated image: %s\nInference completed: capability=%s provider=%s model=%s duration=%s %s request_id=%s\n", outputPath, capability.Name, result.Provider, result.Model, duration.Round(time.Millisecond), inferenceCostLabel(result.EstimatedUSD), result.RequestID)
+	label := "image"
+	if capability.Task == imageToVideoTask {
+		label = "video"
+	}
+	fmt.Fprintf(stdout, "Generated %s: %s\nInference completed: capability=%s provider=%s model=%s duration=%s %s request_id=%s\n", label, outputPath, capability.Name, result.Provider, result.Model, elapsed.Round(time.Millisecond), inferenceCostLabel(result.EstimatedUSD), result.RequestID)
 	return nil
 }
 
@@ -389,6 +415,13 @@ func validateInferenceCapability(capability inferenceCapability) error {
 		if capability.Provider != "fal-ai" || !inferenceIDPattern.MatchString(capability.ProviderModelID) || !strings.HasPrefix(capability.ProviderModelID, "fal-ai/") || capability.Limits.MaxInputBytes < 1 {
 			return errors.New("image-to-image capabilities require a valid fal-ai provider route and input size limit")
 		}
+	} else if capability.Task == imageToVideoTask {
+		if capability.Provider != "fal-ai" || !inferenceIDPattern.MatchString(capability.ProviderModelID) || capability.Limits.MaxInputBytes < 1 {
+			return errors.New("image-to-video capabilities require a valid fal-ai provider route and input size limit")
+		}
+		if capability.LoraWeights != "" && (!inferenceIDPattern.MatchString(capability.LoraWeights) || strings.Contains(capability.LoraWeights, "/") || strings.Contains(capability.LoraWeights, "..")) {
+			return errors.New("loraWeights must be a file name in the model repository")
+		}
 	} else if capability.Task == "text-generation" {
 		if capability.Provider != "huggingface" || capability.ProviderModelID != capability.Model || capability.Limits.PromptCharacters < 1 || capability.Limits.MaxTokens < 1 || capability.Limits.MaxOutputBytes < 1 || capability.Limits.TimeoutSeconds < 1 || capability.Limits.TimeoutSeconds > 600 || capability.Limits.RetryUnavailable < 0 || capability.Limits.RetryUnavailable > 2 {
 			return errors.New("text-generation capability requires Hugging Face chat completion settings and valid limits")
@@ -405,6 +438,12 @@ func validateInferenceCapability(capability inferenceCapability) error {
 		}
 	}
 	limits := capability.Limits
+	if capability.Task == imageToVideoTask {
+		if limits.PromptCharacters < 1 || limits.MaxOutputBytes < 1 || limits.TimeoutSeconds < 1 || limits.TimeoutSeconds > 1800 {
+			return errors.New("image-to-video capability has invalid limits")
+		}
+		return nil
+	}
 	if limits.PromptCharacters < 1 || limits.MinDimension < 1 || limits.MaxDimension < limits.MinDimension || limits.DimensionMultiple < 1 || limits.MaxPixels < 1 || limits.MaxOutputBytes < 1 || limits.TimeoutSeconds < 1 || limits.TimeoutSeconds > 600 || limits.RetryUnavailable < 0 || limits.RetryUnavailable > 2 {
 		return errors.New("unsupported task or invalid limits")
 	}
@@ -455,9 +494,12 @@ func validateInferenceRequest(capability inferenceCapability, request inferenceR
 		}
 		return nil
 	}
-	if capability.Task == "image-to-image" {
+	if capability.Task == imageToVideoTask && request.Duration != 0 && (request.Duration < minVideoDuration || request.Duration > maxVideoDuration) {
+		return fmt.Errorf("duration must be between %d and %d seconds", minVideoDuration, maxVideoDuration)
+	}
+	if capability.Task == "image-to-image" || capability.Task == imageToVideoTask {
 		if len(request.Image) == 0 {
-			return errors.New("an input image is required for image-to-image inference")
+			return fmt.Errorf("an input image is required for %s inference", capability.Task)
 		}
 		if int64(len(request.Image)) > capability.Limits.MaxInputBytes {
 			return fmt.Errorf("input image exceeds the configured %d-byte limit", capability.Limits.MaxInputBytes)
@@ -569,6 +611,9 @@ func verifyHuggingFaceProviderMappingAt(parent context.Context, capability infer
 func (provider huggingFaceInferenceProvider) Generate(parent context.Context, capability inferenceCapability, request inferenceRequest) (inferenceResult, error) {
 	if capability.Task == "text-generation" {
 		return provider.generateText(parent, capability, inferenceTextRequest{Prompt: request.Prompt, MaxTokens: request.Width, Temperature: request.Temperature})
+	}
+	if capability.Task == imageToVideoTask {
+		return provider.generateVideo(parent, capability, request)
 	}
 	if provider.client == nil {
 		provider.client = http.DefaultClient
@@ -820,10 +865,11 @@ func safeInferenceFilename(name string) bool {
 }
 
 func printInferenceHelp(w io.Writer) {
-	fmt.Fprintln(w, "Run an enabled image or text-generation inference capability.")
+	fmt.Fprintln(w, "Run an enabled image, video, or text-generation inference capability.")
 	fmt.Fprintln(w, "Usage: evuedit --module evuinference --prompt <description> [--capability generate_image|image_to_image|generate_text] [image or text settings]")
 	fmt.Fprintln(w, "       evuedit --module evuinference --capability generate_text --prompt <text> [--max-tokens 8192] [--output generated-text.txt]")
 	fmt.Fprintln(w, "       evuedit --module evuinference --capability image_to_image --file <image> --prompt <edit instruction> [--output edited-image.png]")
+	fmt.Fprintln(w, "       evuedit --module evuinference --capability image_to_video --file <image> --prompt <motion> [--duration 5] [--output video.mp4]")
 	fmt.Fprintln(w, "       evuedit --module evuinference --check")
 	fmt.Fprintln(w, "The provider and model are selected by the server-side inference registry. Outputs are written to ~/evueditout.")
 }
