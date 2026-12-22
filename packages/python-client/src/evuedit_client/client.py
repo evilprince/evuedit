@@ -225,9 +225,9 @@ class EvueditClient:
                 raise TypeError("user_token delegation requires a client configured with admin_token")
         if session is not None and (not isinstance(session, str) or not session.strip()):
             raise TypeError("session must be a non-empty string when provided")
-        supported_agents = {"image", "video", "inference", "damage", "meta", "linkedin", "tiktok"}
+        supported_agents = {"image", "video", "inference", "damage", "meta", "linkedin", "tiktok", "msads"}
         if agent is not None and agent not in supported_agents:
-            raise TypeError("agent must be image, video, inference, damage, meta, linkedin, or tiktok")
+            raise TypeError("agent must be image, video, inference, damage, meta, linkedin, tiktok, or msads")
         if agent is not None and agents is not None:
             raise TypeError("provide either agent or agents, not both")
         agent_list: Optional[List[str]] = None
@@ -236,7 +236,7 @@ class EvueditClient:
         elif agents is not None:
             agent_list = list(agents)
         if agent_list is not None and (not agent_list or any(item not in supported_agents for item in agent_list)):
-            raise TypeError("agents must contain image, video, inference, damage, meta, linkedin, and/or tiktok")
+            raise TypeError("agents must contain image, video, inference, damage, meta, linkedin, tiktok, and/or msads")
         request_id = str(uuid.uuid4())
         payload: JsonObject = {"type": "plan", "requestId": request_id, "query": query}
         for key, value in (("userToken", user_token), ("session", session), ("modules", modules), ("agent", agent), ("agents", agent_list), ("model", model)):

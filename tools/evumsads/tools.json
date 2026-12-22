@@ -1,0 +1,193 @@
+[
+  {
+    "type": "function",
+    "name": "run_msads",
+    "description": "Build an evuedit command for READ-ONLY Microsoft Advertising (Bing Ads) data through the Microsoft Advertising API: list accounts, campaigns, ad groups and ads, run campaign, ad group or keyword performance reports (impressions, clicks, CTR, CPC, spend, conversions), and compare two periods. It cannot create, edit, pause, or delete anything. Use it for questions about Microsoft Ads or Bing Ads. Use evumeta for Facebook or Instagram, evulinkedin for LinkedIn, evutiktok for TikTok and evumarketing for Google Ads.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "list_accounts lists accounts; list_objects lists campaigns, adgroups or ads; get_report runs a performance report; compare_periods compares two date ranges; list_report_options lists supported report types and columns.",
+          "enum": [
+            "list_accounts",
+            "list_objects",
+            "get_report",
+            "compare_periods",
+            "list_report_options"
+          ]
+        },
+        "account_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Numeric Microsoft Advertising account ID. Required except for list_accounts and list_report_options."
+        },
+        "object_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "list_objects: campaigns, adgroups, or ads.",
+          "enum": [
+            "campaigns",
+            "adgroups",
+            "ads",
+            null
+          ]
+        },
+        "campaign_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "list_objects adgroups: the numeric campaign ID."
+        },
+        "adgroup_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "list_objects ads: the numeric ad group ID."
+        },
+        "campaign_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "list_objects campaigns: space-separated campaign types; null means Search."
+        },
+        "report_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Report level for get_report and compare_periods.",
+          "enum": [
+            "campaign",
+            "adgroup",
+            "keyword",
+            null
+          ]
+        },
+        "columns": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated report columns such as CampaignName,Impressions,Clicks,Spend; null uses sensible defaults."
+        },
+        "aggregation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "summary (default), daily, weekly, or monthly.",
+          "enum": [
+            "summary",
+            "daily",
+            "weekly",
+            "monthly",
+            null
+          ]
+        },
+        "date_preset": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Relative range; null uses last_30d when no since/until.",
+          "enum": [
+            "last_7d",
+            "last_14d",
+            "last_30d",
+            "last_90d",
+            "this_month",
+            "last_month",
+            "year_to_date",
+            null
+          ]
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Start date YYYY-MM-DD."
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "End date YYYY-MM-DD."
+        },
+        "compare_since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "compare_periods: previous period start YYYY-MM-DD."
+        },
+        "compare_until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "compare_periods: previous period end YYYY-MM-DD."
+        },
+        "campaign_ids": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated numeric campaign IDs to limit a report to."
+        },
+        "max_rows": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "get_report: maximum rows to return, up to 5000."
+        },
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Always null; the server manages result files."
+        },
+        "output_dir": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Always null; the server manages result files."
+        }
+      },
+      "required": [
+        "action",
+        "account_id",
+        "object_type",
+        "campaign_id",
+        "adgroup_id",
+        "campaign_type",
+        "report_type",
+        "columns",
+        "aggregation",
+        "date_preset",
+        "since",
+        "until",
+        "compare_since",
+        "compare_until",
+        "campaign_ids",
+        "max_rows",
+        "output",
+        "output_dir"
+      ],
+      "additionalProperties": false
+    },
+    "strict": true
+  }
+]

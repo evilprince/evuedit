@@ -29,6 +29,7 @@ import (
 
 	"evuedit/internal/evulinkedin"
 	"evuedit/internal/evumeta"
+	"evuedit/internal/evumsads"
 	"evuedit/internal/evutiktok"
 )
 
@@ -680,6 +681,9 @@ func (s *jobService) capabilities(w http.ResponseWriter) {
 		if module.Name == "evulinkedin" && !evulinkedin.Configured() {
 			continue // advertised only when this server has LINKEDIN_ACCESS_TOKEN
 		}
+		if module.Name == "evumsads" && !evumsads.Configured() {
+			continue // advertised only when this server has MSADS_ACCESS_TOKEN and MSADS_DEVELOPER_TOKEN
+		}
 		if module.Name == "evutiktok" && !evutiktok.Configured() {
 			continue // advertised only when this server has TIKTOK_ACCESS_TOKEN
 		}
@@ -1299,7 +1303,7 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 				ext = ".jpg"
 			} else if module == "evubgrm" {
 				ext = ".png"
-			} else if module == "evumeta" || module == "evulinkedin" || module == "evutiktok" {
+			} else if module == "evumeta" || module == "evulinkedin" || module == "evutiktok" || module == "evumsads" {
 				ext = ".json"
 			} else if module == "evuinference" {
 				ext = ".png"
