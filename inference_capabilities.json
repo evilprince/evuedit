@@ -88,7 +88,7 @@
         "maxOutputBytes": 104857600,
         "timeoutSeconds": 900
       },
-      "licenseNotes": "MiniMax H3 Community License: not licensed for use in the US, EU, UK or South Korea without a separate MiniMax license; commercial products must display \"MiniMax H3\"; written permission needed above USD 20M yearly revenue; no impersonation without consent; disclose AI-generated video. Disabled until the operator confirms these terms apply.",
+      "licenseNotes": "MiniMax H3 Community License: not licensed for use in the US, EU, UK or South Korea without a separate MiniMax license; commercial products must display \"MiniMax H3\"; written permission needed above USD 20M yearly revenue; no impersonation without consent; disclose AI-generated video. Disabled by default.",
       "estimatedCostUSD": null
     }
   ]
