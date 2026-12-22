@@ -40,3 +40,7 @@ Use `--module` to restrict available modules. Use `--session <name>` to include 
 ## No matching tool
 
 When no module matches, `evuai` can send the request to the separate Hugging Face text fallback and print its response. The default model is `openai/gpt-oss-120b:cheapest`; override it with `--hf-model` or `HF_MODEL`. This fallback is a separate request and its billing depends on the selected model/provider. If `HF_TOKEN` is unset or the configured `generate_text` capability is unavailable, `evuai` returns an actionable error.
+
+## AI video from a photo
+
+With `EVUEDIT_ENABLE_CAPABILITIES=image_to_video` and `HF_TOKEN` set, `evuai --query "make ./cat.png start dancing"` picks `evuinference` and `image_to_video` and saves an MP4. It is off by default because of the model's license; read [the module guide](evuinference.md) first. Add `--plan-only` to see the command without running a paid job.

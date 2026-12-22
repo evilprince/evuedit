@@ -52,15 +52,21 @@ Output is written to `~/evueditout`. On the server, submit a job with `module: "
 
 **Read the license before enabling it.** The model follows the MiniMax H3 Community License: it is not licensed for use in the US, EU, UK or South Korea without a separate MiniMax license; commercial products must display "MiniMax H3"; written permission is needed above USD 20 million yearly revenue; impersonating a person without consent is prohibited; and public AI-generated video must be disclosed. A service that lets others generate video also needs safeguards and a way to report misuse, which `evuedit` does not provide.
 
-To enable it, copy `inference_capabilities.json`, set `"enabled": true` on `image_to_video`, and point `evuedit` at the copy:
+To enable it, set `EVUEDIT_ENABLE_CAPABILITIES=image_to_video`. It only switches on capabilities that are already in the registry (comma-separated for several).
 
 ```sh
-export EVUEDIT_INFERENCE_REGISTRY=/absolute/path/to/my-capabilities.json
 export HF_TOKEN="..."
+export EVUEDIT_ENABLE_CAPABILITIES=image_to_video
+
 evuedit --module evuinference --capability image_to_video --check
 evuedit --module evuinference --capability image_to_video \
   --file cat.png --prompt "The cat starts to dance" --duration 5 --output dance.mp4
+
+# or in plain language, through the planner
+evuai --query "make ./cat.png start dancing"
 ```
+
+The variable also applies to `evuedit serve`: everyone using that server can then generate video, including users in excluded countries.
 
 `--duration` is 4 to 15 seconds (default 5) and the resolution is 768P. The job is queued at the provider and can take several minutes; it gives up after 15 minutes. A job that times out may still finish and be billed. The submit is never retried. Video is not supported inside multi-step workflows yet. To use another fal video model, change `model`, `providerModelID`, `loraWeights`, `triggerWord` and `resolution` in the registry.
 

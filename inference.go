@@ -149,7 +149,7 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 	}
 	capability, ok := findInferenceCapability(registry, *capabilityName)
 	if !ok || !capability.Enabled {
-		return fmt.Errorf("inference capability %s is disabled or unavailable", *capabilityName)
+		return disabledCapabilityError(capability, *capabilityName, ok)
 	}
 	if *output == "" {
 		if capability.Task == "text-generation" {
@@ -382,6 +382,9 @@ func loadInferenceRegistry() (inferenceRegistry, error) {
 	if registry.Version != 1 || len(registry.Capabilities) == 0 {
 		return registry, errors.New("inference registry must have version 1 and at least one capability")
 	}
+	if err := applyCapabilityOptIn(&registry); err != nil {
+		return registry, err
+	}
 	seen := make(map[string]bool, len(registry.Capabilities))
 	for _, capability := range registry.Capabilities {
 		if err := validateInferenceCapability(capability); err != nil {
@@ -393,6 +396,39 @@ func loadInferenceRegistry() (inferenceRegistry, error) {
 		seen[capability.Name] = true
 	}
 	return registry, nil
+}
+
+// optInVariable lists capabilities to switch on without editing the registry.
+const optInVariable = "EVUEDIT_ENABLE_CAPABILITIES"
+
+// applyCapabilityOptIn enables the capabilities named in EVUEDIT_ENABLE_CAPABILITIES.
+// It only switches on entries that already exist, so it cannot add a model or route.
+func applyCapabilityOptIn(registry *inferenceRegistry) error {
+	for _, name := range strings.Split(os.Getenv(optInVariable), ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		found := false
+		for i := range registry.Capabilities {
+			if registry.Capabilities[i].Name == name {
+				registry.Capabilities[i].Enabled = true
+				found = true
+			}
+		}
+		if !found {
+			return fmt.Errorf("%s names unknown inference capability %q", optInVariable, name)
+		}
+	}
+	return nil
+}
+
+// disabledCapabilityError says how to switch a disabled capability on.
+func disabledCapabilityError(capability inferenceCapability, name string, known bool) error {
+	if !known {
+		return fmt.Errorf("inference capability %s is disabled or unavailable", name)
+	}
+	return fmt.Errorf("inference capability %s is disabled. Read its license notes first: %s To enable it, set %s=%s", name, capability.LicenseNotes, optInVariable, name)
 }
 
 var inferenceIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/-]{2,255}$`)
@@ -871,5 +907,6 @@ func printInferenceHelp(w io.Writer) {
 	fmt.Fprintln(w, "       evuedit --module evuinference --capability image_to_image --file <image> --prompt <edit instruction> [--output edited-image.png]")
 	fmt.Fprintln(w, "       evuedit --module evuinference --capability image_to_video --file <image> --prompt <motion> [--duration 5] [--output video.mp4]")
 	fmt.Fprintln(w, "       evuedit --module evuinference --check")
+	fmt.Fprintln(w, "image_to_video is off by default because of its model license; enable it with EVUEDIT_ENABLE_CAPABILITIES=image_to_video.")
 	fmt.Fprintln(w, "The provider and model are selected by the server-side inference registry. Outputs are written to ~/evueditout.")
 }

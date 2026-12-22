@@ -228,3 +228,72 @@ func TestImageToVideoCLIAndPlanner(t *testing.T) {
 		t.Fatalf("suggestion:\n%s", suggestion.String())
 	}
 }
+
+func TestCapabilityOptInVariable(t *testing.T) {
+	t.Setenv("HF_TOKEN", "test-token")
+	t.Setenv(optInVariable, "")
+	err := (inferenceTool{}).Run([]string{"--capability", "image_to_video", "--file", "x.png", "--prompt", "move"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), optInVariable+"=image_to_video") || !strings.Contains(err.Error(), "US, EU") {
+		t.Fatalf("disabled error = %v", err)
+	}
+	if enabled, err := inferenceCapabilityEnabled("image_to_video"); err != nil || enabled {
+		t.Fatalf("enabled=%v err=%v", enabled, err)
+	}
+	t.Setenv(optInVariable, " image_to_video ,")
+	if enabled, err := inferenceCapabilityEnabled("image_to_video"); err != nil || !enabled {
+		t.Fatalf("after opt-in enabled=%v err=%v", enabled, err)
+	}
+	t.Setenv(optInVariable, "image_to_vidoe")
+	if _, err := loadInferenceRegistry(); err == nil || !strings.Contains(err.Error(), "unknown inference capability") {
+		t.Fatalf("typo accepted: %v", err)
+	}
+}
+
+// The evuai path: a planner reply with a local image path becomes a command that runs.
+func TestEvuaiRunsImageToVideo(t *testing.T) {
+	t.Setenv(optInVariable, "image_to_video")
+	t.Setenv("HF_TOKEN", "test-token")
+	t.Setenv("HOME", t.TempDir())
+	tools, err := loadPlannerTools("evuinference")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := false
+	for _, tool := range tools {
+		listed = listed || tool.Name == "image_to_video"
+	}
+	if !listed {
+		t.Fatal("planner does not offer image_to_video after opt-in")
+	}
+	call := plannerOutput{Name: "image_to_video", Arguments: `{"capability":"image_to_video","file":"./cat.png","prompt":"start dancing","duration":6,"output":"dance.mp4"}`}
+	module, args, command, _, err := plannerCommand(call)
+	if err != nil || module != "evuinference" {
+		t.Fatalf("module=%q err=%v", module, err)
+	}
+	for _, want := range []string{"--capability 'image_to_video'", "--file './cat.png'", "--duration '6'", "--output 'dance.mp4'"} {
+		if !strings.Contains(command, want) {
+			t.Fatalf("command missing %q: %s", want, command)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cat.png"), testPNG(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(previous) })
+	provider := &stubInferenceProvider{image: fakeMP4}
+	var out bytes.Buffer
+	// args start with "--module evuinference"; the module receives the rest.
+	if err := (inferenceTool{provider: provider}).Run(args[2:], &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if provider.request.Duration != 6 || !strings.Contains(out.String(), "Generated video:") {
+		t.Fatalf("duration=%d out=%s", provider.request.Duration, out.String())
+	}
+}
