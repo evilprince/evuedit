@@ -137,6 +137,9 @@ func (s *jobService) prepareWorkflow(raw json.RawMessage, uploadedInput, jobID s
 }
 
 func validateWorkflowArguments(definition plannerTool, arguments map[string]json.RawMessage, stepNumber int) error {
+	if definition.Name == "image_to_video" {
+		return fmt.Errorf("workflow step %d: image_to_video is not supported in workflows yet; submit it as its own job", stepNumber)
+	}
 	var schema struct {
 		Properties map[string]json.RawMessage `json:"properties"`
 		Required   []string                   `json:"required"`

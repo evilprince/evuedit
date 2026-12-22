@@ -68,5 +68,28 @@
       "licenseNotes": "FLUX Kommunity License. Review the license and commercial-output conditions before deployment.",
       "estimatedCostUSD": null
     }
+    ,
+    {
+      "name": "image_to_video",
+      "description": "Turn one input image into a short video clip with sound, following a text prompt.",
+      "task": "image-to-video",
+      "provider": "fal-ai",
+      "model": "fal/MiniMax-H3-Realism-People-LoRA",
+      "providerModelID": "minimax/h3/image-to-video/lora",
+      "loraWeights": "h3-realism-people-t2v-i2v-r2v.safetensors",
+      "triggerWord": "r34l1sm",
+      "resolution": "768P",
+      "enabled": false,
+      "inputs": ["file", "prompt"],
+      "settings": ["duration"],
+      "limits": {
+        "promptCharacters": 2000,
+        "maxInputBytes": 10485760,
+        "maxOutputBytes": 104857600,
+        "timeoutSeconds": 900
+      },
+      "licenseNotes": "MiniMax H3 Community License: not licensed for use in the US, EU, UK or South Korea without a separate MiniMax license; commercial products must display \"MiniMax H3\"; written permission needed above USD 20M yearly revenue; no impersonation without consent; disclose AI-generated video. Disabled until the operator confirms these terms apply.",
+      "estimatedCostUSD": null
+    }
   ]
 }

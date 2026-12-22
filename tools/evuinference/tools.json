@@ -49,5 +49,23 @@
       "additionalProperties": false
     },
     "strict": true
+  },
+  {
+    "type": "function",
+    "name": "image_to_video",
+    "description": "Animate an uploaded or explicitly supplied local image into a short MP4 video with sound, using the configured image-to-video inference capability. Describe the motion in prompt. Use this only for AI-generated motion; template-based motion graphics belong to evumotion. Never provide provider IDs, model IDs, endpoints, or credentials.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "capability": { "type": "string", "enum": ["image_to_video"], "description": "Select video generation from an input image and a text prompt." },
+        "file": { "type": "string", "description": "Input image file. For server jobs, upload it using the file field; for local CLI, pass its explicitly supplied path." },
+        "prompt": { "type": "string", "description": "What should happen in the video. Maximum 2000 characters." },
+        "duration": { "type": ["integer", "null"], "description": "Video length in seconds, 4 through 15; null uses 5." },
+        "output": { "type": "string", "description": "Output MP4 filename, not a path." }
+      },
+      "required": ["capability", "file", "prompt", "duration", "output"],
+      "additionalProperties": false
+    },
+    "strict": true
   }
 ]

@@ -1312,6 +1312,8 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 					_ = json.Unmarshal(raw, &capability)
 					if capability == "generate_text" {
 						ext = ".txt"
+					} else if capability == "image_to_video" {
+						ext = ".mp4"
 					}
 				}
 			}
