@@ -85,7 +85,7 @@ func (marketingTool) RunContext(ctx context.Context, args []string, stdout, stde
 		if strings.TrimSpace(*gaql) == "" {
 			return errors.New("--gaql is required for query_ads_metrics")
 		}
-		arguments = map[string]any{"customerId": *customerID, "gaql": *gaql}
+		arguments = map[string]any{"customerId": queryCustomerID(*customerID), "gaql": *gaql}
 	case "create_asset_or_mutate":
 		if strings.TrimSpace(*operationsJSON) == "" {
 			return errors.New("--operations is required for create_asset_or_mutate")
@@ -286,6 +286,15 @@ func rejectPreparedGoogleAdsAssets(session *plannerSession, stdout io.Writer) er
 	}
 	_, err = fmt.Fprintf(stdout, "Rejected the pending batch and deleted %d local asset files. Google Ads was not changed. What should I change in the new creative brief?\n", removed)
 	return err
+}
+
+// queryCustomerID falls back to GOOGLE_ADS_CUSTOMER_ID for read-only queries.
+// Uploads and mutations always need an explicit --customer-id.
+func queryCustomerID(flagValue string) string {
+	if strings.TrimSpace(flagValue) != "" {
+		return flagValue
+	}
+	return strings.TrimSpace(os.Getenv("GOOGLE_ADS_CUSTOMER_ID"))
 }
 
 func printMarketingHelp(w io.Writer) {

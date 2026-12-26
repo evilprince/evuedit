@@ -231,12 +231,35 @@ func parseInferencePlannerResponse(text string, tools []plannerTool) (plannerRes
 		if len(call.Arguments) == 0 || bytes.Equal(bytes.TrimSpace(call.Arguments), []byte("null")) {
 			return plannerResponse{}, fmt.Errorf("inference router returned no arguments for %q", call.Name)
 		}
+		call.Arguments = fillUnusedArguments(call.Name, call.Arguments)
 		if err := validateInferenceToolArguments(call.Arguments, tool.Parameters); err != nil {
 			return plannerResponse{}, fmt.Errorf("invalid arguments for %q: %w", call.Name, err)
 		}
 		result.Output = append(result.Output, plannerOutput{Type: "function_call", Name: call.Name, Arguments: string(call.Arguments)})
 	}
 	return result, nil
+}
+
+// fillUnusedArguments adds the empty values that a function requires but that
+// do not apply to the chosen action, which models often leave out.
+func fillUnusedArguments(name string, arguments json.RawMessage) json.RawMessage {
+	if name != "run_google_marketing" {
+		return arguments
+	}
+	var object map[string]any
+	if err := json.Unmarshal(arguments, &object); err != nil || object == nil {
+		return arguments // validation reports the problem
+	}
+	for _, key := range []string{"customer_id", "gaql", "operations"} {
+		if _, ok := object[key]; !ok {
+			object[key] = ""
+		}
+	}
+	filled, err := json.Marshal(object)
+	if err != nil {
+		return arguments
+	}
+	return filled
 }
 
 func extractPlannerJSONObject(text string) json.RawMessage {

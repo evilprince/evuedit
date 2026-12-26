@@ -288,6 +288,7 @@ func runEvuaiWithExecution(args []string, stdout, stderr io.Writer, usage *plann
 	if err != nil {
 		return err
 	}
+	allowedModules := availableModules // before any agent narrows the list
 	if strings.TrimSpace(*agentName) != "" && strings.TrimSpace(*agentsArg) != "" {
 		return errors.New("provide either --agent or --agents, not both")
 	}
@@ -336,9 +337,14 @@ func runEvuaiWithExecution(args []string, stdout, stderr io.Writer, usage *plann
 		if len(workflowPlannerModules(availableModules)) > 1 {
 			selectedTools = append(selectedTools, workflowPlannerTool(workflowPlannerModules(availableModules), selectedTools))
 		}
+		// Added after the workflow tool, so workflows cannot use it.
+		selectedTools, adsHint, err := withInferenceGoogleAdsReporting(selectedTools, selectedAgents, allowedModules)
+		if err != nil {
+			return err
+		}
 		selectedTools = filterPendingGoogleAdsTools(selectedTools, session, executeByDefault)
 		agentLabel := strings.Join(selectedAgents, ",")
-		input := formatSessionInput(session, fmt.Sprintf("The user selected these agents: %s. Agent descriptions and enabled inference capabilities:\n%s\nChoose the most suitable module function for a single task, or create an ordered workflow across compatible image/video modules when multiple transformations are required. When a configured inference capability complements a selected image or video task, return tool calls for both required capabilities. Every workflow step must identify its agent. Current user request:\n%s", agentLabel, plannerAgentDescriptions(availableModules), *query))
+		input := formatSessionInput(session, fmt.Sprintf("The user selected these agents: %s. Agent descriptions and enabled inference capabilities:\n%s\nChoose the most suitable module function for a single task, or create an ordered workflow across compatible image/video modules when multiple transformations are required. When a configured inference capability complements a selected image or video task, return tool calls for both required capabilities. Every workflow step must identify its agent.%s Current user request:\n%s", agentLabel, plannerAgentDescriptions(availableModules), adsHint, *query))
 		response, err := callInferencePlannerWithUsage(context.Background(), argumentPlanningInstructions, input, selectedTools, usage)
 		if err != nil {
 			return fmt.Errorf("plan %s agent arguments: %w", agentLabel, err)
@@ -498,6 +504,38 @@ func filterPendingGoogleAdsTools(tools []plannerTool, session *plannerSession, e
 		filtered = append(filtered, tool)
 	}
 	return filtered
+}
+
+// withInferenceGoogleAdsReporting lets the inference agent answer Google Ads
+// questions. It adds only the query function, never the upload functions, and
+// respects a --module restriction. The returned hint is added to the prompt.
+func withInferenceGoogleAdsReporting(tools []plannerTool, agents []string, allowed []plannerModule) ([]plannerTool, string, error) {
+	inference := false
+	for _, agent := range agents {
+		inference = inference || strings.EqualFold(strings.TrimSpace(agent), "inference")
+	}
+	permitted := false
+	for _, module := range allowed {
+		permitted = permitted || module.Name == "evumarketing"
+	}
+	if !inference || !permitted {
+		return tools, "", nil
+	}
+	for _, tool := range tools {
+		if tool.Name == "run_google_marketing" {
+			return tools, "", nil // the evumarketing agent was selected too
+		}
+	}
+	marketing, err := loadPlannerTools("evumarketing")
+	if err != nil {
+		return nil, "", err
+	}
+	for _, tool := range marketing {
+		if tool.Name == "run_google_marketing" {
+			tools = append(tools, tool)
+		}
+	}
+	return tools, " For a question about Google Ads accounts, campaigns, spend or performance, call run_google_marketing instead of generating text.", nil
 }
 
 func modulesForPlannerAgent(agentName string, allowed []plannerModule) ([]plannerModule, error) {
