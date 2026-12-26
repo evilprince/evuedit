@@ -1256,7 +1256,9 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 		if _, ok := schema.Properties[key]; !ok {
 			return nil, fmt.Errorf("option %q is not supported by module %q", key, module)
 		}
-		if isUploadOption(key) && !bytes.Equal(bytes.TrimSpace(options[key]), []byte("null")) {
+		// A planner may make up a file name. When that field was uploaded, the
+		// upload replaces the value below, so the path is never used.
+		if _, uploaded := uploads[key]; isUploadOption(key) && !uploaded && !bytes.Equal(bytes.TrimSpace(options[key]), []byte("null")) {
 			return nil, fmt.Errorf("%q must be supplied as a multipart file upload, not as an option path", key)
 		}
 		if key == "input_dir" && !bytes.Equal(bytes.TrimSpace(options[key]), []byte("null")) {
