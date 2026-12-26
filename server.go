@@ -1763,6 +1763,8 @@ func (s *jobService) runJob(job *serverJob) {
 	stdout := jobEventWriter{job: job, eventType: "log"}
 	stderr := jobEventWriter{job: job, eventType: "log"}
 	var err error
+	// Google Ads prints its report instead of writing a file, so keep a copy.
+	var report bytes.Buffer
 	if job.module == workflowModuleName {
 		err = s.runWorkflowJob(job, stdout, stderr)
 	} else {
@@ -1794,7 +1796,11 @@ func (s *jobService) runJob(job *serverJob) {
 				}
 			})
 		}
-		err = contextTool.RunContext(jobContext, args, stdout, stderr)
+		var moduleStdout io.Writer = stdout
+		if job.module == "evumarketing" {
+			moduleStdout = io.MultiWriter(stdout, &report)
+		}
+		err = contextTool.RunContext(jobContext, args, moduleStdout, stderr)
 	}
 	created := newOutputFiles(s.outputDir, before)
 	if job.ctx.Err() != nil {
@@ -1808,6 +1814,15 @@ func (s *jobService) runJob(job *serverJob) {
 		job.setError(err.Error())
 		job.setState("failed", err.Error())
 		return
+	}
+	if len(created) == 0 && report.Len() > 0 {
+		name, writeErr := saveJobReport(s.outputDir, job.id, report.Bytes())
+		if writeErr != nil {
+			job.setError("save module report: " + writeErr.Error())
+			job.setState("failed", "Could not save the report")
+			return
+		}
+		created = []string{name}
 	}
 	if len(created) == 0 {
 		job.setError("module completed without producing a result file")
@@ -1851,6 +1866,20 @@ func (s *jobService) readJobArgs(job *serverJob) ([]string, error) {
 		return nil, err
 	}
 	return payload.Args, nil
+}
+
+// saveJobReport writes a module's printed result as the job's result file:
+// .json when it is valid JSON, otherwise .txt.
+func saveJobReport(dir, jobID string, data []byte) (string, error) {
+	ext := ".txt"
+	if json.Valid(bytes.TrimSpace(data)) {
+		ext = ".json"
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	name := "google-ads-" + jobID + ext
+	return name, os.WriteFile(filepath.Join(dir, name), data, 0600)
 }
 
 type jobEventWriter struct {
