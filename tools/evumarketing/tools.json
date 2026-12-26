@@ -8,8 +8,8 @@
       "properties": {
         "platform": { "type": "string", "enum": ["google"] },
         "action": { "type": "string", "enum": ["list_accessible_customers", "query_ads_metrics", "create_asset_or_mutate"] },
-        "customer_id": { "type": "string", "description": "Ten digit Google Ads customer ID; required for query and asset mutation, empty for account discovery." },
-        "gaql": { "type": "string", "description": "Read-only Google Ads Query Language SELECT query for query_ads_metrics; empty for other actions." },
+        "customer_id": { "type": "string", "description": "Ten digit Google Ads customer ID, only if the user gave one; never invent it. Leave empty for query_ads_metrics to use the server default, and for account discovery. Required for asset mutation." },
+        "gaql": { "type": "string", "description": "Read-only Google Ads Query Language SELECT query for query_ads_metrics; for today's report filter with segments.date DURING TODAY. Empty for other actions." },
         "operations": { "type": "string", "description": "JSON array of Google Ads asset mutation operations; required for create_asset_or_mutate, empty otherwise." }
       },
       "required": ["platform", "action", "customer_id", "gaql", "operations"],
