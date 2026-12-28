@@ -77,6 +77,11 @@ func (linkedinTool) RunContext(ctx context.Context, args []string, stdout, stder
 		return errors.New("--page-size must be positive")
 	}
 
+	// Fill the configured account when the request names none.
+	if *action != "list_ad_accounts" {
+		*accountID = defaultLinkedInAccount(*accountID)
+	}
+
 	arguments := map[string]any{}
 	put := func(key, value string) {
 		if strings.TrimSpace(value) != "" {
@@ -193,6 +198,14 @@ func (linkedinTool) RunContext(ctx context.Context, args []string, stdout, stder
 	return nil
 }
 
+// defaultLinkedInAccount falls back to LINKEDIN_AD_ACCOUNT_ID.
+func defaultLinkedInAccount(flagValue string) string {
+	if strings.TrimSpace(flagValue) != "" {
+		return flagValue
+	}
+	return strings.TrimSpace(os.Getenv("LINKEDIN_AD_ACCOUNT_ID"))
+}
+
 func expandLinkedInPath(path string) string {
 	path = strings.TrimSpace(path)
 	if path != "~" && !strings.HasPrefix(path, "~/") {
@@ -239,7 +252,7 @@ func linkedinAnswer(action string, parsed any) string {
 func printLinkedInHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: evuedit --module evulinkedin --action <action> [options]")
 	fmt.Fprintln(w, "Read-only LinkedIn Ads. Nothing is created, changed, or deleted.")
-	fmt.Fprintln(w, "Set LINKEDIN_ACCESS_TOKEN (r_ads, r_ads_reporting) first; optional LINKEDIN_API_VERSION, and")
+	fmt.Fprintln(w, "Set LINKEDIN_ACCESS_TOKEN (r_ads, r_ads_reporting) first; optional LINKEDIN_AD_ACCOUNT_ID (default account), LINKEDIN_API_VERSION, and")
 	fmt.Fprintln(w, "LINKEDIN_CLIENT_ID + LINKEDIN_CLIENT_SECRET + LINKEDIN_REFRESH_TOKEN to refresh an expired token.")
 	fmt.Fprintln(w, "Actions:")
 	fmt.Fprintln(w, "  list_ad_accounts [--status ACTIVE] [--account-type BUSINESS]")

@@ -23,7 +23,7 @@
             "string",
             "null"
           ],
-          "description": "Numeric LinkedIn ad account ID; null for list_ad_accounts."
+          "description": "Numeric LinkedIn ad account ID; null for list_ad_accounts. Also use null when the user names no ID: the configured default ad account is used. Never invent an ID."
         },
         "object_type": {
           "type": [

@@ -23,7 +23,7 @@ func TestInferenceAgentGetsAdsReportingOnly(t *testing.T) {
 		return result
 	}
 	got := names([]string{"inference"}, all)
-	if len(got) != 2 || !got["run_google_marketing"] || !got["run_meta_ads"] {
+	if len(got) != 3 || !got["run_google_marketing"] || !got["run_meta_ads"] || !got["run_linkedin_ads"] {
 		t.Fatalf("inference tools = %v", got)
 	}
 	if got := names([]string{"image"}, all); len(got) != 0 {
@@ -97,6 +97,35 @@ func TestMetaAdsQueryWithoutUnusedArguments(t *testing.T) {
 		t.Fatalf("module=%q command=%s err=%v", module, command, err)
 	}
 	if _, err := parseInferencePlannerResponse(`{"calls":[{"name":"run_meta_ads","arguments":{}}]}`, tools); err == nil {
+		t.Fatal("missing action accepted")
+	}
+}
+
+func TestLinkedInAccountDefault(t *testing.T) {
+	t.Setenv("LINKEDIN_AD_ACCOUNT_ID", " 512345678 ")
+	if got := defaultLinkedInAccount(""); got != "512345678" {
+		t.Fatalf("default = %q", got)
+	}
+	if got := defaultLinkedInAccount("999"); got != "999" {
+		t.Fatalf("explicit = %q", got)
+	}
+}
+
+func TestLinkedInAdsQueryWithoutUnusedArguments(t *testing.T) {
+	tools, err := loadPlannerTools("evulinkedin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := `{"calls":[{"name":"run_linkedin_ads","arguments":{"action":"get_analytics","date_preset":"last_7d"}}]}`
+	response, err := parseInferencePlannerResponse(reply, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	module, _, command, _, err := plannerCommand(response.Output[0])
+	if err != nil || module != "evulinkedin" || !strings.Contains(command, "--date-preset") {
+		t.Fatalf("module=%q command=%s err=%v", module, command, err)
+	}
+	if _, err := parseInferencePlannerResponse(`{"calls":[{"name":"run_linkedin_ads","arguments":{}}]}`, tools); err == nil {
 		t.Fatal("missing action accepted")
 	}
 }
