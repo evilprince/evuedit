@@ -44,3 +44,7 @@ When no module matches, `evuai` can send the request to the separate Hugging Fac
 ## AI video from a photo
 
 With `EVUEDIT_ENABLE_CAPABILITIES=image_to_video` and `HF_TOKEN` set, `evuai --query "make ./cat.png start dancing"` picks `evuinference` and `image_to_video` and saves an MP4. It is off by default because of the model's license; read [the module guide](evuinference.md) first. Add `--plan-only` to see the command without running a paid job.
+
+## Google Ads through the inference agent
+
+A request with the `inference` agent can also answer Google Ads questions, for example `evuai --agent inference --query "share my Google Ads report for today"`. It can only query; uploads still need the `evumarketing` agent. Set `GOOGLE_ADS_CLIENT_ID`, `GOOGLE_ADS_CLIENT_SECRET`, `GOOGLE_ADS_REFRESH_TOKEN` and `GOOGLE_ADS_CUSTOMER_ID` (used when a query names no account). On a shared server every user sees that one account.
