@@ -72,6 +72,16 @@ func (metaTool) RunContext(ctx context.Context, args []string, stdout, stderr io
 		return errors.New("--limit must be positive")
 	}
 
+	// Fill the configured account when the request names none.
+	switch *action {
+	case "get_ad_account":
+		*accountID = defaultMetaAccount(*accountID)
+	case "list_objects":
+		*parentID = defaultMetaAccount(*parentID)
+	case "get_insights", "get_activities":
+		*objectID = defaultMetaAccount(*objectID)
+	}
+
 	arguments := map[string]any{}
 	put := func(key, value string) {
 		if strings.TrimSpace(value) != "" {
@@ -181,6 +191,19 @@ func (metaTool) RunContext(ctx context.Context, args []string, stdout, stderr io
 	return nil
 }
 
+// defaultMetaAccount falls back to META_AD_ACCOUNT_ID, given as act_<digits> or
+// digits. The result always has the act_ prefix that marks an ad account.
+func defaultMetaAccount(flagValue string) string {
+	if strings.TrimSpace(flagValue) != "" {
+		return flagValue
+	}
+	id := strings.TrimSpace(os.Getenv("META_AD_ACCOUNT_ID"))
+	if id == "" {
+		return ""
+	}
+	return "act_" + strings.TrimPrefix(id, "act_")
+}
+
 func expandMetaPath(path string) string {
 	path = strings.TrimSpace(path)
 	if path != "~" && !strings.HasPrefix(path, "~/") {
@@ -222,7 +245,7 @@ func metaAnswer(action string, parsed any) string {
 func printMetaHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: evuedit --module evumeta --action <action> [options]")
 	fmt.Fprintln(w, "Read-only Meta (Facebook and Instagram) Ads. Nothing is created, changed, or deleted.")
-	fmt.Fprintln(w, "Set META_ACCESS_TOKEN (ads_read) first; optional META_APP_SECRET and META_API_VERSION.")
+	fmt.Fprintln(w, "Set META_ACCESS_TOKEN (ads_read) first; optional META_AD_ACCOUNT_ID (default account), META_APP_SECRET and META_API_VERSION.")
 	fmt.Fprintln(w, "Actions:")
 	fmt.Fprintln(w, "  list_ad_accounts")
 	fmt.Fprintln(w, "  get_ad_account   --account-id act_123456789")

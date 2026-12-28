@@ -9,6 +9,7 @@ Set the credentials on the machine running `evuedit`. Never pass them as flags o
 ```sh
 export META_ACCESS_TOKEN="your-meta-access-token"   # needs the ads_read permission
 # Optional:
+export META_AD_ACCOUNT_ID="act_123456789"         # account used when none is named
 export META_APP_SECRET="your-app-secret"            # adds appsecret_proof to each request
 export META_API_VERSION="v26.0"                     # default is v26.0
 ```
@@ -41,7 +42,7 @@ The output is JSON with `action`, a one-line `answer`, and the Graph `data`. Mon
 
 ## `evuai` and server jobs
 
-`evuai` selects this module under the `meta` agent for Facebook or Instagram ad questions (`evuai --agent meta "how much did my Facebook campaigns spend last week"`). Google Ads requests go to `evumarketing`.
+`evuai` selects this module under the `meta` agent for Facebook or Instagram ad questions (`evuai --agent meta "how much did my Facebook campaigns spend last week"`). The `inference` agent can also answer these questions. Google Ads requests go to `evumarketing`.
 
 The server advertises `evumeta` in `/v1/capabilities` only when `META_ACCESS_TOKEN` is set in the server environment. A job takes no file upload; submit the options and the result is a job-scoped `.json` file returned inline as `rawData` with the `answer`:
 

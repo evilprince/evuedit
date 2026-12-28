@@ -5,14 +5,14 @@ import (
 	"testing"
 )
 
-func TestInferenceAgentGetsGoogleAdsReportingOnly(t *testing.T) {
+func TestInferenceAgentGetsAdsReportingOnly(t *testing.T) {
 	t.Setenv("HF_TOKEN", "test-token") // inference modules are listed only with a token
 	all, err := selectPlannerModules("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	names := func(agents []string, allowed []plannerModule) map[string]bool {
-		tools, _, err := withInferenceGoogleAdsReporting(nil, agents, allowed)
+		tools, _, err := withInferenceAdsReporting(nil, agents, allowed)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -23,7 +23,7 @@ func TestInferenceAgentGetsGoogleAdsReportingOnly(t *testing.T) {
 		return result
 	}
 	got := names([]string{"inference"}, all)
-	if len(got) != 1 || !got["run_google_marketing"] {
+	if len(got) != 2 || !got["run_google_marketing"] || !got["run_meta_ads"] {
 		t.Fatalf("inference tools = %v", got)
 	}
 	if got := names([]string{"image"}, all); len(got) != 0 {
@@ -64,6 +64,39 @@ func TestGoogleAdsQueryWithoutUnusedArguments(t *testing.T) {
 	}
 	// A real gap, such as no action, is still rejected.
 	if _, err := parseInferencePlannerResponse(`{"calls":[{"name":"run_google_marketing","arguments":{"platform":"google"}}]}`, tools); err == nil {
+		t.Fatal("missing action accepted")
+	}
+}
+
+func TestMetaAccountDefault(t *testing.T) {
+	t.Setenv("META_AD_ACCOUNT_ID", " 1234567890 ")
+	if got := defaultMetaAccount(""); got != "act_1234567890" {
+		t.Fatalf("default = %q", got)
+	}
+	t.Setenv("META_AD_ACCOUNT_ID", "act_1234567890")
+	if got := defaultMetaAccount(""); got != "act_1234567890" {
+		t.Fatalf("prefixed default = %q", got)
+	}
+	if got := defaultMetaAccount("987654321"); got != "987654321" {
+		t.Fatalf("explicit = %q", got)
+	}
+}
+
+func TestMetaAdsQueryWithoutUnusedArguments(t *testing.T) {
+	tools, err := loadPlannerTools("evumeta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := `{"calls":[{"name":"run_meta_ads","arguments":{"action":"get_insights","date_preset":"today"}}]}`
+	response, err := parseInferencePlannerResponse(reply, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	module, _, command, _, err := plannerCommand(response.Output[0])
+	if err != nil || module != "evumeta" || !strings.Contains(command, "--date-preset") {
+		t.Fatalf("module=%q command=%s err=%v", module, command, err)
+	}
+	if _, err := parseInferencePlannerResponse(`{"calls":[{"name":"run_meta_ads","arguments":{}}]}`, tools); err == nil {
 		t.Fatal("missing action accepted")
 	}
 }

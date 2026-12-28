@@ -140,3 +140,13 @@ func TestToolDefinitionsAreStrictObjects(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountStatusFieldName(t *testing.T) {
+	agent, requests := recordingAgent(t)
+	if _, err := agent.Call(context.Background(), "get_ad_account", json.RawMessage(`{"account_id":"123456789","fields":"status,currency,amount_spent"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := requests()[0].query.Get("fields"); got != "account_status,currency,amount_spent" {
+		t.Fatalf("fields = %q", got)
+	}
+}

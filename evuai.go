@@ -338,7 +338,7 @@ func runEvuaiWithExecution(args []string, stdout, stderr io.Writer, usage *plann
 			selectedTools = append(selectedTools, workflowPlannerTool(workflowPlannerModules(availableModules), selectedTools))
 		}
 		// Added after the workflow tool, so workflows cannot use it.
-		selectedTools, adsHint, err := withInferenceGoogleAdsReporting(selectedTools, selectedAgents, allowedModules)
+		selectedTools, adsHint, err := withInferenceAdsReporting(selectedTools, selectedAgents, allowedModules)
 		if err != nil {
 			return err
 		}
@@ -506,36 +506,48 @@ func filterPendingGoogleAdsTools(tools []plannerTool, session *plannerSession, e
 	return filtered
 }
 
-// withInferenceGoogleAdsReporting lets the inference agent answer Google Ads
-// questions. It adds only the query function, never the upload functions, and
-// respects a --module restriction. The returned hint is added to the prompt.
-func withInferenceGoogleAdsReporting(tools []plannerTool, agents []string, allowed []plannerModule) ([]plannerTool, string, error) {
+// inferenceAdsReporting lists the ad platforms the inference agent can report on.
+var inferenceAdsReporting = []struct{ module, function, hint string }{
+	{"evumarketing", "run_google_marketing", " For a question about Google Ads accounts, campaigns, spend or performance, call run_google_marketing instead of generating text."},
+	{"evumeta", "run_meta_ads", " For a question about Facebook or Instagram (Meta) ad accounts, campaigns, spend or performance, call run_meta_ads instead of generating text."},
+}
+
+// withInferenceAdsReporting lets the inference agent answer Google Ads and Meta
+// Ads questions. It adds only the query functions, never the upload functions,
+// and respects a --module restriction. The returned hint is added to the prompt.
+func withInferenceAdsReporting(tools []plannerTool, agents []string, allowed []plannerModule) ([]plannerTool, string, error) {
 	inference := false
 	for _, agent := range agents {
 		inference = inference || strings.EqualFold(strings.TrimSpace(agent), "inference")
 	}
-	permitted := false
-	for _, module := range allowed {
-		permitted = permitted || module.Name == "evumarketing"
-	}
-	if !inference || !permitted {
+	if !inference {
 		return tools, "", nil
 	}
+	permitted := map[string]bool{}
+	for _, module := range allowed {
+		permitted[module.Name] = true
+	}
+	present := map[string]bool{}
 	for _, tool := range tools {
-		if tool.Name == "run_google_marketing" {
-			return tools, "", nil // the evumarketing agent was selected too
+		present[tool.Name] = true
+	}
+	hints := ""
+	for _, ads := range inferenceAdsReporting {
+		if !permitted[ads.module] || present[ads.function] {
+			continue // not allowed, or its own agent was selected too
+		}
+		loaded, err := loadPlannerTools(ads.module)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, tool := range loaded {
+			if tool.Name == ads.function {
+				tools = append(tools, tool)
+				hints += ads.hint
+			}
 		}
 	}
-	marketing, err := loadPlannerTools("evumarketing")
-	if err != nil {
-		return nil, "", err
-	}
-	for _, tool := range marketing {
-		if tool.Name == "run_google_marketing" {
-			tools = append(tools, tool)
-		}
-	}
-	return tools, " For a question about Google Ads accounts, campaigns, spend or performance, call run_google_marketing instead of generating text.", nil
+	return tools, hints, nil
 }
 
 func modulesForPlannerAgent(agentName string, allowed []plannerModule) ([]plannerModule, error) {

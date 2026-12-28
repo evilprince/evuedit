@@ -243,16 +243,23 @@ func parseInferencePlannerResponse(text string, tools []plannerTool) (plannerRes
 // fillUnusedArguments adds the empty values that a function requires but that
 // do not apply to the chosen action, which models often leave out.
 func fillUnusedArguments(name string, arguments json.RawMessage) json.RawMessage {
-	if name != "run_google_marketing" {
+	var keys []string
+	var empty any // null for functions whose unused arguments are nullable
+	switch name {
+	case "run_google_marketing":
+		keys, empty = []string{"customer_id", "gaql", "operations"}, ""
+	case "run_meta_ads":
+		keys = []string{"account_id", "object_id", "parent_id", "object_type", "fields", "level", "date_preset", "since", "until", "time_increment", "breakdowns", "effective_status", "limit", "after", "output", "output_dir"}
+	default:
 		return arguments
 	}
 	var object map[string]any
 	if err := json.Unmarshal(arguments, &object); err != nil || object == nil {
 		return arguments // validation reports the problem
 	}
-	for _, key := range []string{"customer_id", "gaql", "operations"} {
+	for _, key := range keys {
 		if _, ok := object[key]; !ok {
-			object[key] = ""
+			object[key] = empty
 		}
 	}
 	filled, err := json.Marshal(object)
