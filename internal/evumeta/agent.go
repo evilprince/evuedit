@@ -93,7 +93,7 @@ func (a *Agent) Call(ctx context.Context, name string, arguments json.RawMessage
 		if err := decodeStrict(arguments, &args); err != nil {
 			return nil, err
 		}
-		params, err := listParams(args.Fields, defaultAccountFields, args.Limit, args.After)
+		params, err := listParams(accountFields(args.Fields), defaultAccountFields, args.Limit, args.After)
 		if err != nil {
 			return nil, err
 		}
@@ -110,7 +110,7 @@ func (a *Agent) Call(ctx context.Context, name string, arguments json.RawMessage
 		if err != nil {
 			return nil, err
 		}
-		fields, err := validateFields(args.Fields, defaultAccountFields)
+		fields, err := validateFields(accountFields(args.Fields), defaultAccountFields)
 		if err != nil {
 			return nil, err
 		}
@@ -311,6 +311,27 @@ func normalizeObjectID(value, name string) (string, error) {
 		return "", fmt.Errorf("%s must be an ad account (act_<digits>) or a numeric Meta object ID", name)
 	}
 	return value, nil
+}
+
+// accountFields renames "status", which planners ask for, to account_status:
+// ad accounts have no status field, unlike campaigns, ad sets and ads.
+func accountFields(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return ""
+	}
+	seen := map[string]bool{}
+	var names []string
+	for _, name := range strings.Split(value, ",") {
+		name = strings.TrimSpace(name)
+		if name == "status" {
+			name = "account_status"
+		}
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return strings.Join(names, ",")
 }
 
 func validateFields(value, fallback string) (string, error) {

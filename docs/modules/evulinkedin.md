@@ -9,6 +9,7 @@ Set the token on the machine running `evuedit`. Never pass it as a flag or put i
 ```sh
 export LINKEDIN_ACCESS_TOKEN="your-linkedin-access-token"   # scopes r_ads and r_ads_reporting
 # Optional:
+export LINKEDIN_AD_ACCOUNT_ID="512345678"                     # account used when none is named
 export LINKEDIN_API_VERSION="202611"                        # default is 202611
 # Optional, to refresh an expired token in memory (only if LinkedIn issued your app a refresh token):
 export LINKEDIN_CLIENT_ID="..." LINKEDIN_CLIENT_SECRET="..." LINKEDIN_REFRESH_TOKEN="..."

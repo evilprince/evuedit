@@ -23,21 +23,21 @@
             "string",
             "null"
           ],
-          "description": "Ad account ID (act_<digits> or digits) for get_ad_account; null otherwise."
+          "description": "Ad account ID (act_<digits> or digits) for get_ad_account; null otherwise. Use null when the user names no ID: the configured default ad account is used. Never invent an ID."
         },
         "object_id": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Ad account (act_<digits>), campaign, ad set, ad, or creative ID for get_object, get_insights, and get_activities; null otherwise."
+          "description": "Ad account (act_<digits>), campaign, ad set, ad, or creative ID for get_object, get_insights, and get_activities; null otherwise. For an account-wide get_insights or get_activities, use null when the user names no ID: the configured default ad account is used. Never invent an ID."
         },
         "parent_id": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Ad account (act_<digits>), campaign, or ad set ID whose children list_objects returns; null otherwise."
+          "description": "Ad account (act_<digits>), campaign, or ad set ID whose children list_objects returns; null otherwise. Use null when the user names no ID: the configured default ad account is used. Never invent an ID."
         },
         "object_type": {
           "type": [
@@ -58,7 +58,7 @@
             "string",
             "null"
           ],
-          "description": "Comma-separated Meta fields, for example name,status,effective_status; nested like creative{id,name} is allowed. Null uses sensible defaults."
+          "description": "Comma-separated Meta fields, for example name,status,effective_status; nested like creative{id,name} is allowed. Ad accounts have account_status, currency and amount_spent, and no status field. Null uses sensible defaults."
         },
         "level": {
           "type": [
