@@ -24,6 +24,7 @@ type Client struct {
 	httpClient      *http.Client
 	baseURL         string
 	loginCustomerID string
+	developerToken  string
 }
 
 // NewClient uses the same OAuth web client credentials as the Node.js app.
@@ -35,7 +36,21 @@ func NewClient(ctx context.Context, clientID, clientSecret, refreshToken, loginC
 	}
 	return &Client{httpClient: cfg.Client(ctx, &oauth2.Token{RefreshToken: refreshToken}),
 		baseURL:         "https://googleads.googleapis.com/" + apiVersion,
-		loginCustomerID: normalizeCustomerID(loginCustomerID)}
+		loginCustomerID: normalizeCustomerID(loginCustomerID),
+		developerToken:  developerToken()}
+}
+
+// developerToken identifies this application to Google Ads, separately from the
+// user's sign-in. It is sent when GOOGLE_ADS_DEVELOPER_TOKEN is set.
+func developerToken() string { return strings.TrimSpace(os.Getenv("GOOGLE_ADS_DEVELOPER_TOKEN")) }
+
+// NewClientWithAccessToken uses a short-lived access token that a trusted
+// backend obtained for one user. The server's own account is not involved.
+func NewClientWithAccessToken(ctx context.Context, accessToken string) *Client {
+	source := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: accessToken})
+	return &Client{httpClient: oauth2.NewClient(ctx, source),
+		baseURL:        "https://googleads.googleapis.com/" + apiVersion,
+		developerToken: developerToken()}
 }
 
 // NewClientFromEnv reads OAuth secrets from GOOGLE_ADS_CLIENT_ID,
@@ -74,6 +89,9 @@ func (c *Client) doJSON(ctx context.Context, method, url string, payload any, ou
 	req.Header.Set("Accept", "application/json")
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.developerToken != "" {
+		req.Header.Set("developer-token", c.developerToken)
 	}
 	if c.loginCustomerID != "" {
 		req.Header.Set("login-customer-id", c.loginCustomerID)

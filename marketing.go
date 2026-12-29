@@ -72,8 +72,16 @@ func (marketingTool) RunContext(ctx context.Context, args []string, stdout, stde
 		}
 		return rejectPreparedGoogleAdsAssets(session, stdout)
 	}
-	client, err := evumarketing.NewClientFromEnv(ctx)
-	if err != nil {
+	var client *evumarketing.Client
+	// A job that carries a user's account uses only that account, and only to read.
+	user, _ := ctx.Value(googleAdsCredentialsKey{}).(*googleAdsCredentials)
+	if user != nil {
+		if *action != "list_accessible_customers" && *action != "query_ads_metrics" {
+			return errors.New("a connected Google Ads account can only be used for reports for now")
+		}
+		client = newUserGoogleAdsClient(ctx, user.AccessToken)
+		*customerID = user.CustomerID
+	} else if client, err = evumarketing.NewClientFromEnv(ctx); err != nil {
 		return err
 	}
 	agent := evumarketing.NewAgent(client)
