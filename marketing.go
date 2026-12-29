@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -145,6 +146,12 @@ func (marketingTool) RunContext(ctx context.Context, args []string, stdout, stde
 		return err
 	}
 	if *action != "create_asset_or_mutate" && *action != "generate_and_upload_assets" && *action != "upload_prepared_assets" {
+		if server, _ := ctx.Value(serverJobExecutionKey{}).(bool); server {
+			result, err = googleAdsReport(*action, result)
+			if err != nil {
+				return err
+			}
+		}
 		_, err = fmt.Fprintln(stdout, string(result))
 		return err
 	}
@@ -365,4 +372,16 @@ func renderGoogleAssetOperations(ctx context.Context, adtype, input, logo, outpu
 		return nil, nil, errors.New("no generated images are available to upload")
 	}
 	return operations, files, nil
+}
+
+// googleAdsReport wraps a query result like the other ads modules do, with a
+// readable answer beside the data.
+func googleAdsReport(action string, result json.RawMessage) (json.RawMessage, error) {
+	var data any
+	decoder := json.NewDecoder(bytes.NewReader(result))
+	decoder.UseNumber()
+	if err := decoder.Decode(&data); err != nil {
+		return nil, fmt.Errorf("decode Google Ads result: %w", err)
+	}
+	return json.MarshalIndent(map[string]any{"action": action, "answer": googleAdsAnswer(data), "data": data}, "", "  ")
 }

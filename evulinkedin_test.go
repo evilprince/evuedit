@@ -63,7 +63,7 @@ func TestLinkedInCLIPrintsAnswerAndDataWithoutToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result.Action != "list_objects" || len(result.Data.Elements) != 2 ||
-		!strings.Contains(result.Answer, "Returned 2 object(s).") || !strings.Contains(result.Answer, "--page-token") {
+		!strings.Contains(result.Answer, "1. Spring: ID 1") || !strings.Contains(result.Answer, "has more results") {
 		t.Fatalf("unexpected result: %s", out.String())
 	}
 }
@@ -74,7 +74,7 @@ func TestLinkedInCLIAnalyticsAddsDerivedMetrics(t *testing.T) {
 	if err := (linkedinTool{}).Run([]string{"--action", "get_analytics", "--account-id", "123456789", "--date-preset", "last_7d"}, &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), `"ctrPercent": 5`) || !strings.Contains(out.String(), `"cpc": 0.5`) || !strings.Contains(out.String(), "Returned 1 analytics row(s).") {
+	if !strings.Contains(out.String(), `"ctrPercent": 5`) || !strings.Contains(out.String(), `"cpc": 0.5`) || !strings.Contains(out.String(), "click-through rate 5%") {
 		t.Fatalf("unexpected output: %s", out.String())
 	}
 }
@@ -234,7 +234,7 @@ func TestLinkedInServerJobReturnsInlineJSON(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out.Answer, "Returned 2 object(s).") {
+		if !strings.Contains(out.Answer, "1. Spring: ID 1") {
 			t.Fatalf("answer = %q", out.Answer)
 		}
 		if raw, _ := json.Marshal(out.RawData); strings.Contains(string(raw), linkedinTestToken) {

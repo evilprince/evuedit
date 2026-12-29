@@ -64,7 +64,7 @@ func TestMetaCLIPrintsAnswerAndDataWithoutToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result.Action != "list_objects" || len(result.Data.Data) != 2 || !result.Data.Paging.HasNextPage ||
-		!strings.Contains(result.Answer, "Returned 2 object(s).") || !strings.Contains(result.Answer, "--after") {
+		!strings.Contains(result.Answer, "1. Spring: ID 1") || !strings.Contains(result.Answer, "has more results") {
 		t.Fatalf("unexpected result: %s", out.String())
 	}
 }
@@ -219,7 +219,7 @@ func TestMetaServerJobReturnsInlineJSON(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out.Answer, "Returned 2 object(s).") {
+		if !strings.Contains(out.Answer, "1. Spring: ID 1") {
 			t.Fatalf("answer = %q", out.Answer)
 		}
 		if raw, _ := json.Marshal(out.RawData); strings.Contains(string(raw), metaTestToken) {

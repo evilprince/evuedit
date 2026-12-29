@@ -101,7 +101,7 @@ func (analyticsTool) RunContext(ctx context.Context, args []string, stdout, stde
 	switch *action {
 	case "list_properties":
 		properties, listErr := client.ListProperties(ctx)
-		data, answer, err = properties, fmt.Sprintf("Returned %d propert(ies).", len(properties)), listErr
+		data, answer, err = properties, analyticsPropertiesAnswer(properties), listErr
 	case "list_fields":
 		fields, listErr := client.ListFields(ctx, property)
 		data, answer, err = fields, fmt.Sprintf("Returned %d metrics and %d dimensions.", len(fields.Metrics), len(fields.Dimensions)), listErr
@@ -111,7 +111,7 @@ func (analyticsTool) RunContext(ctx context.Context, args []string, stdout, stde
 			run = client.RunRealtimeReport
 		}
 		report, runErr := run(ctx, request)
-		data, answer, err = report, fmt.Sprintf("Returned %d of %d row(s).", len(report.Rows), report.RowCount), runErr
+		data, answer, err = report, analyticsReportAnswer(report, *action == "run_realtime_report"), runErr
 	}
 	if err != nil {
 		return err

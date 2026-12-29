@@ -70,12 +70,12 @@ func TestMsadsCLIPrintsAnswerAndDataWithoutTokens(t *testing.T) {
 	var result struct {
 		Answer string `json:"answer"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.Answer != "Returned 2 object(s)." {
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil || !strings.Contains(result.Answer, "1. Spring: ID 1") {
 		t.Fatalf("%v answer=%q\n%s", err, result.Answer, out.String())
 	}
 	out.Reset()
 	err = (msadsTool{}).Run([]string{"--action", "get_report", "--account-id", "123456789", "--report-type", "campaign", "--columns", "CampaignId,CampaignName,Clicks"}, &out, &errOut)
-	if err != nil || !strings.Contains(out.String(), "Returned 2 report row(s).") || !strings.Contains(out.String(), "Spring") {
+	if err != nil || !strings.Contains(out.String(), "Microsoft Ads in the last 30 days:") || !strings.Contains(out.String(), "Spring") {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	for _, secret := range []string{msadsTestToken, msadsTestDev} {
@@ -229,7 +229,7 @@ func TestMsadsServerJobReturnsInlineJSON(t *testing.T) {
 			t.Fatalf("result files = %#v", view.ResultFiles)
 		}
 		out, err := buildJobResponse(job, service.outputDir)
-		if err != nil || !strings.Contains(out.Answer, "Returned 2 object(s).") {
+		if err != nil || !strings.Contains(out.Answer, "1. Spring: ID 1") {
 			t.Fatalf("%v answer=%q", err, out.Answer)
 		}
 		bad := submit(strings.Replace(options, `"output_dir":null`, `"output_dir":null,"method":"POST"`, 1))

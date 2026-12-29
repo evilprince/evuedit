@@ -31,8 +31,13 @@ type Request struct {
 
 // Report is a flattened GA4 report: one map per row, keyed by field name.
 type Report struct {
-	Rows     []map[string]string `json:"rows"`
-	RowCount int                 `json:"rowCount"`
+	PropertyID string              `json:"propertyId"`
+	StartDate  string              `json:"startDate,omitempty"`
+	EndDate    string              `json:"endDate,omitempty"`
+	Metrics    []string            `json:"metrics"`
+	Dimensions []string            `json:"dimensions"`
+	Rows       []map[string]string `json:"rows"`
+	RowCount   int                 `json:"rowCount"`
 }
 
 // Property is one GA4 property the signed-in user can read.
@@ -173,7 +178,7 @@ func (c *Client) RunReport(ctx context.Context, request Request) (Report, error)
 	if err != nil {
 		return Report{}, err
 	}
-	body, _, _, err := reportBody(request, "activeUsers,sessions,screenPageViews")
+	body, metrics, dimensions, err := reportBody(request, "activeUsers,sessions,screenPageViews")
 	if err != nil {
 		return Report{}, err
 	}
@@ -201,7 +206,10 @@ func (c *Client) RunReport(ctx context.Context, request Request) (Report, error)
 	if err := c.do(ctx, http.MethodPost, c.dataURL+"/"+property+":runReport", body, &response); err != nil {
 		return Report{}, err
 	}
-	return response.flatten(), nil
+	report := response.flatten()
+	report.PropertyID, report.StartDate, report.EndDate = strings.TrimPrefix(property, "properties/"), start, end
+	report.Metrics, report.Dimensions = metrics, dimensions
+	return report, nil
 }
 
 // RunRealtimeReport reports on roughly the last 30 minutes.
@@ -210,7 +218,7 @@ func (c *Client) RunRealtimeReport(ctx context.Context, request Request) (Report
 	if err != nil {
 		return Report{}, err
 	}
-	body, _, _, err := reportBody(request, "activeUsers")
+	body, metrics, dimensions, err := reportBody(request, "activeUsers")
 	if err != nil {
 		return Report{}, err
 	}
@@ -218,7 +226,10 @@ func (c *Client) RunRealtimeReport(ctx context.Context, request Request) (Report
 	if err := c.do(ctx, http.MethodPost, c.dataURL+"/"+property+":runRealtimeReport", body, &response); err != nil {
 		return Report{}, err
 	}
-	return response.flatten(), nil
+	report := response.flatten()
+	report.PropertyID = strings.TrimPrefix(property, "properties/")
+	report.Metrics, report.Dimensions = metrics, dimensions
+	return report, nil
 }
 
 // ListProperties returns every property the signed-in user can read.

@@ -170,7 +170,7 @@ func (linkedinTool) RunContext(ctx context.Context, args []string, stdout, stder
 	_ = json.Unmarshal(data, &parsed)
 	result, err := json.MarshalIndent(map[string]any{
 		"action": *action,
-		"answer": linkedinAnswer(*action, parsed),
+		"answer": linkedinAnswer(*action, parsed, linkedinPeriod(*action, *datePreset, *since, *until)),
 		"data":   parsed,
 	}, "", "  ")
 	if err != nil {
@@ -219,34 +219,33 @@ func expandLinkedInPath(path string) string {
 }
 
 // linkedinAnswer is a one-line readable summary shown as the job answer.
-func linkedinAnswer(action string, parsed any) string {
+func linkedinAnswer(action string, parsed any, period string) string {
 	object, _ := parsed.(map[string]any)
+	what := map[string]string{
+		"list_ad_accounts": "ad accounts", "get_ad_account": "account details", "list_objects": "campaigns or ads",
+		"get_object": "details", "get_analytics": "results", "compare_periods": "results to compare",
+	}[action]
+	rows, isList := object["elements"].([]any)
 	if action == "compare_periods" {
-		if changes, ok := object["changes"].([]any); ok {
-			return fmt.Sprintf("Compared two periods across %d row(s).", len(changes))
-		}
+		rows, isList = object["changes"].([]any)
 	}
-	if rows, ok := object["elements"].([]any); ok {
-		noun := map[string]string{
-			"list_ad_accounts": "ad account(s)", "list_objects": "object(s)", "get_analytics": "analytics row(s)",
-		}[action]
-		if noun == "" {
-			noun = "record(s)"
-		}
-		text := fmt.Sprintf("Returned %d %s.", len(rows), noun)
-		if metadata, ok := object["metadata"].(map[string]any); ok {
-			if token, _ := metadata["nextPageToken"].(string); token != "" {
-				text += " More results are available; pass metadata.nextPageToken as --page-token."
-			}
-		}
-		return text
+	if !isList && object != nil {
+		rows = []any{object}
 	}
-	if object != nil {
-		if name, _ := object["name"].(string); name != "" {
-			return fmt.Sprintf("Returned %s.", name)
-		}
+	metadata, _ := object["metadata"].(map[string]any)
+	token, _ := metadata["nextPageToken"].(string)
+	return adsAnswer("LinkedIn Ads", what, period, rows, token != "")
+}
+
+// linkedinPeriod words the range of an analytics request.
+func linkedinPeriod(action, preset, since, until string) string {
+	if action != "get_analytics" && action != "compare_periods" {
+		return ""
 	}
-	return "Returned the requested LinkedIn Ads data."
+	if preset == "" && since == "" {
+		preset = "last_30d"
+	}
+	return adsPeriod(preset, since, until)
 }
 
 func printLinkedInHelp(w io.Writer) {
