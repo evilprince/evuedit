@@ -511,10 +511,11 @@ var inferenceAdsReporting = []struct{ module, function, hint string }{
 	{"evumarketing", "run_google_marketing", " For a question about Google Ads accounts, campaigns, spend or performance, call run_google_marketing instead of generating text."},
 	{"evumeta", "run_meta_ads", " For a question about Facebook or Instagram (Meta) ad accounts, campaigns, spend or performance, call run_meta_ads instead of generating text."},
 	{"evulinkedin", "run_linkedin_ads", " For a question about LinkedIn ad accounts, campaigns, spend or performance, call run_linkedin_ads instead of generating text."},
+	{"evutiktok", "run_tiktok_ads", " For a question about TikTok ad accounts, campaigns, spend or performance, call run_tiktok_ads instead of generating text."},
 }
 
-// withInferenceAdsReporting lets the inference agent answer Google, Meta and
-// LinkedIn Ads questions. It adds only the query functions, never the upload functions,
+// withInferenceAdsReporting lets the inference agent answer Google, Meta,
+// LinkedIn and TikTok Ads questions. It adds only the query functions, never the upload functions,
 // and respects a --module restriction. The returned hint is added to the prompt.
 func withInferenceAdsReporting(tools []plannerTool, agents []string, allowed []plannerModule) ([]plannerTool, string, error) {
 	inference := false

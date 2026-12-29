@@ -23,7 +23,7 @@ func TestInferenceAgentGetsAdsReportingOnly(t *testing.T) {
 		return result
 	}
 	got := names([]string{"inference"}, all)
-	if len(got) != 3 || !got["run_google_marketing"] || !got["run_meta_ads"] || !got["run_linkedin_ads"] {
+	if len(got) != 4 || !got["run_google_marketing"] || !got["run_meta_ads"] || !got["run_linkedin_ads"] || !got["run_tiktok_ads"] {
 		t.Fatalf("inference tools = %v", got)
 	}
 	if got := names([]string{"image"}, all); len(got) != 0 {
@@ -126,6 +126,35 @@ func TestLinkedInAdsQueryWithoutUnusedArguments(t *testing.T) {
 		t.Fatalf("module=%q command=%s err=%v", module, command, err)
 	}
 	if _, err := parseInferencePlannerResponse(`{"calls":[{"name":"run_linkedin_ads","arguments":{}}]}`, tools); err == nil {
+		t.Fatal("missing action accepted")
+	}
+}
+
+func TestTikTokAdvertiserDefault(t *testing.T) {
+	t.Setenv("TIKTOK_ADVERTISER_IDS", " 7000000000001 , 7000000000002")
+	if got := defaultTikTokAdvertiser(""); got != "7000000000001" {
+		t.Fatalf("default = %q", got)
+	}
+	if got := defaultTikTokAdvertiser("999"); got != "999" {
+		t.Fatalf("explicit = %q", got)
+	}
+}
+
+func TestTikTokAdsQueryWithoutUnusedArguments(t *testing.T) {
+	tools, err := loadPlannerTools("evutiktok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := `{"calls":[{"name":"run_tiktok_ads","arguments":{"action":"get_insights","date_preset":"last_7d"}}]}`
+	response, err := parseInferencePlannerResponse(reply, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	module, _, command, _, err := plannerCommand(response.Output[0])
+	if err != nil || module != "evutiktok" || !strings.Contains(command, "--date-preset") {
+		t.Fatalf("module=%q command=%s err=%v", module, command, err)
+	}
+	if _, err := parseInferencePlannerResponse(`{"calls":[{"name":"run_tiktok_ads","arguments":{}}]}`, tools); err == nil {
 		t.Fatal("missing action accepted")
 	}
 }
