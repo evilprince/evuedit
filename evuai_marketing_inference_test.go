@@ -1,8 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"evuedit/internal/evuanalytics"
 )
 
 func TestInferenceAgentGetsAdsReportingOnly(t *testing.T) {
@@ -12,7 +19,7 @@ func TestInferenceAgentGetsAdsReportingOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := func(agents []string, allowed []plannerModule) map[string]bool {
-		tools, _, err := withInferenceAdsReporting(nil, agents, allowed)
+		tools, _, err := withInferenceReporting(nil, agents, allowed)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -23,7 +30,7 @@ func TestInferenceAgentGetsAdsReportingOnly(t *testing.T) {
 		return result
 	}
 	got := names([]string{"inference"}, all)
-	if len(got) != 5 || !got["run_google_marketing"] || !got["run_meta_ads"] || !got["run_linkedin_ads"] || !got["run_tiktok_ads"] || !got["run_msads"] {
+	if len(got) != 6 || !got["run_google_analytics"] || !got["run_google_marketing"] || !got["run_meta_ads"] || !got["run_linkedin_ads"] || !got["run_tiktok_ads"] || !got["run_msads"] {
 		t.Fatalf("inference tools = %v", got)
 	}
 	if got := names([]string{"image"}, all); len(got) != 0 {
@@ -185,5 +192,42 @@ func TestMsadsQueryWithoutUnusedArguments(t *testing.T) {
 	}
 	if _, err := parseInferencePlannerResponse(`{"calls":[{"name":"run_msads","arguments":{}}]}`, tools); err == nil {
 		t.Fatal("missing action accepted")
+	}
+}
+
+func TestAnalyticsQueryThroughPlannerAndModule(t *testing.T) {
+	tools, err := loadPlannerTools("evuanalytics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := `{"calls":[{"name":"run_google_analytics","arguments":{"action":"run_report","start_date":"7daysAgo"}}]}`
+	response, err := parseInferencePlannerResponse(reply, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	module, args, _, _, err := plannerCommand(response.Output[0])
+	if err != nil || module != "evuanalytics" {
+		t.Fatalf("module=%q args=%v err=%v", module, args, err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/data/properties/123456:runReport" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"metricHeaders":[{"name":"activeUsers"}],"rows":[{"metricValues":[{"value":"7"}]}]}`))
+	}))
+	defer server.Close()
+	original := newAnalyticsClient
+	newAnalyticsClient = func(context.Context) (*evuanalytics.Client, error) {
+		return evuanalytics.NewClientWithHTTPClient(server.Client(), server.URL+"/data", server.URL+"/admin"), nil
+	}
+	defer func() { newAnalyticsClient = original }()
+	t.Setenv("GOOGLE_ANALYTICS_PROPERTY_ID", "123456")
+	var out bytes.Buffer
+	if err := (analyticsTool{}).Run(args[2:], &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"activeUsers": "7"`) {
+		t.Fatalf("output = %s", out.String())
 	}
 }

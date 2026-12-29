@@ -66,6 +66,10 @@ export interface TokenStatsResponse {
 }
 
 export interface SubmitJobOptions {
+  /** One end user's Google account. Server admin token only; never stored. */
+  credentials?:
+    | { googleAds: { accessToken: string; customerId: string } }
+    | { googleAnalytics: { accessToken: string; propertyId?: string } };
   module: string;
   options?: Record<string, unknown>;
   files?: Record<string, string | { path: string; filename?: string } | { data: Buffer | Uint8Array; filename: string }>;
@@ -247,6 +251,7 @@ export class EvueditClient {
   plan(options: PlanOptions, callback?: NodeCallback<PlanResult>): Promise<PlanResult> | void;
   /** Suggests caller-defined function calls through OpenAI only; never executes them. */
   suggestTools(options: SuggestToolsOptions, callback?: NodeCallback<SuggestToolsResult>): Promise<SuggestToolsResult> | void;
+  readonly supportsJobCredentials: boolean;
   submitJob(options: SubmitJobOptions, callback?: NodeCallback<EvueditJob>): Promise<EvueditJob> | void;
   submitWorkflow(options: SubmitWorkflowOptions, callback?: NodeCallback<EvueditJob>): Promise<EvueditJob> | void;
   getResponse(jobId: string, options?: ResponseOptions, callback?: NodeCallback<JobResponse>): Promise<JobResponse> | void;

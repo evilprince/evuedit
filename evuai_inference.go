@@ -256,6 +256,8 @@ func fillUnusedArguments(name string, arguments json.RawMessage) json.RawMessage
 		keys = []string{"advertiser_id", "object_type", "status", "data_level", "time_granularity", "breakdowns", "date_preset", "since", "until", "compare_since", "compare_until", "campaign_ids", "adgroup_ids", "ad_ids", "metrics", "fields", "page", "page_size", "output", "output_dir"}
 	case "run_msads":
 		keys = []string{"account_id", "object_type", "campaign_id", "adgroup_id", "campaign_type", "report_type", "columns", "aggregation", "date_preset", "since", "until", "compare_since", "compare_until", "campaign_ids", "max_rows", "output", "output_dir"}
+	case "run_google_analytics":
+		keys = []string{"property_id", "metrics", "dimensions", "start_date", "end_date", "order_by", "limit", "offset", "output", "output_dir"}
 	default:
 		return arguments
 	}

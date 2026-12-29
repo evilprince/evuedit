@@ -164,7 +164,7 @@ func (msadsTool) RunContext(ctx context.Context, args []string, stdout, stderr i
 	_ = json.Unmarshal(data, &parsed)
 	result, err := json.MarshalIndent(map[string]any{
 		"action": *action,
-		"answer": msadsAnswer(*action, parsed),
+		"answer": msadsAnswer(*action, parsed, msadsPeriod(*action, *datePreset, *since, *until)),
 		"data":   parsed,
 	}, "", "  ")
 	if err != nil {
@@ -214,33 +214,36 @@ func expandMsadsPath(path string) string {
 }
 
 // msadsAnswer is a one-line readable summary shown as the job answer.
-func msadsAnswer(action string, parsed any) string {
+func msadsAnswer(action string, parsed any, period string) string {
 	object, _ := parsed.(map[string]any)
+	data, _ := object["data"].(map[string]any)
 	switch action {
 	case "list_report_options":
 		return fmt.Sprintf("%d report type(s) are supported.", len(msadsSlice(object["reportTypes"])))
 	case "compare_periods":
-		return fmt.Sprintf("Compared two periods across %d row(s).", len(msadsSlice(object["changes"])))
+		return adsAnswer("Microsoft Ads", "results to compare", period, msadsSlice(object["changes"]), false)
 	case "get_report":
-		text := fmt.Sprintf("Returned %d report row(s).", len(msadsSlice(object["rows"])))
-		if truncated, _ := object["truncated"].(bool); truncated {
-			text += " The result was cut at 5000 rows; narrow the date range or columns."
-		}
-		return text
+		truncated, _ := object["truncated"].(bool)
+		return adsAnswer("Microsoft Ads", "results", period, msadsSlice(object["rows"]), truncated)
 	case "list_objects":
-		if data, ok := object["data"].(map[string]any); ok {
-			for _, key := range []string{"Campaigns", "AdGroups", "Ads"} {
-				if rows, ok := data[key].([]any); ok {
-					return fmt.Sprintf("Returned %d object(s).", len(rows))
-				}
+		for _, key := range []string{"Campaigns", "AdGroups", "Ads"} {
+			if rows, ok := data[key].([]any); ok {
+				return adsAnswer("Microsoft Ads", "campaigns or ads", "", rows, false)
 			}
 		}
-	case "list_accounts":
-		if data, ok := object["data"].(map[string]any); ok {
-			return fmt.Sprintf("Returned %d account(s).", len(msadsSlice(data["Accounts"])))
-		}
 	}
-	return "Returned the requested Microsoft Advertising data."
+	return adsAnswer("Microsoft Ads", "accounts", "", msadsSlice(data["Accounts"]), false)
+}
+
+// msadsPeriod words the range of a report request.
+func msadsPeriod(action, preset, since, until string) string {
+	if action != "get_report" && action != "compare_periods" {
+		return ""
+	}
+	if preset == "" && since == "" {
+		preset = "last_30d"
+	}
+	return adsPeriod(preset, since, until)
 }
 
 func msadsSlice(value any) []any {

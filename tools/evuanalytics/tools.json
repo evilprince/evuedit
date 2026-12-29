@@ -1,0 +1,107 @@
+[
+  {
+    "type": "function",
+    "name": "run_google_analytics",
+    "description": "Build an evuedit command for READ-ONLY Google Analytics 4 data: list properties, run traffic and behaviour reports (users, sessions, page views, events, revenue, by page, country, device or traffic source), realtime reports, and list available fields. It cannot change anything. Use it for questions about website or app analytics, visitors and traffic. Use the ads modules for ad spend and ad campaign performance.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list_properties",
+            "run_report",
+            "run_realtime_report",
+            "list_fields"
+          ],
+          "description": "list_properties: properties the user can read. run_report: historical traffic and behaviour. run_realtime_report: who is active right now. list_fields: available metrics and dimensions."
+        },
+        "property_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Numeric GA4 property ID. Use null when the user names none: the configured default property is used. Never invent an ID."
+        },
+        "metrics": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated GA4 metric API names such as activeUsers,newUsers,sessions,screenPageViews,eventCount,keyEvents,totalRevenue,bounceRate,averageSessionDuration. Null uses sensible defaults."
+        },
+        "dimensions": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Comma-separated GA4 dimension API names such as date,country,city,deviceCategory,pagePath,pageTitle,sessionSource,sessionDefaultChannelGroup,eventName. Realtime supports only a few, such as country,city,deviceCategory,unifiedScreenName,eventName. Null for totals."
+        },
+        "start_date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "run_report: YYYY-MM-DD, today, yesterday, or NdaysAgo such as 7daysAgo; null uses 28daysAgo."
+        },
+        "end_date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "run_report: same formats as start_date; null uses yesterday. For today's report set both dates to today."
+        },
+        "order_by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of the requested metrics or dimensions to sort by, with - first for descending, such as -screenPageViews."
+        },
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows, 1 to 10000; null uses 100."
+        },
+        "offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip for run_report; null starts at the first."
+        },
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Server-managed output file name; always null in client requests."
+        },
+        "output_dir": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Server-managed output directory; always null in client requests."
+        }
+      },
+      "required": [
+        "action",
+        "property_id",
+        "metrics",
+        "dimensions",
+        "start_date",
+        "end_date",
+        "order_by",
+        "limit",
+        "offset",
+        "output",
+        "output_dir"
+      ],
+      "additionalProperties": false
+    },
+    "strict": true
+  }
+]

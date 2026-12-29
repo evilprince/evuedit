@@ -55,7 +55,7 @@ func TestTikTokCLIPrintsAnswerAndDataWithoutToken(t *testing.T) {
 	var result struct {
 		Answer string `json:"answer"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.Answer != "Returned 2 object(s)." {
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil || !strings.Contains(result.Answer, "1. Spring: ID 1") {
 		t.Fatalf("%v answer=%q\n%s", err, result.Answer, out.String())
 	}
 	out.Reset()
@@ -206,7 +206,7 @@ func TestTikTokServerJobReturnsInlineJSON(t *testing.T) {
 			t.Fatalf("result files = %#v", view.ResultFiles)
 		}
 		out, err := buildJobResponse(job, service.outputDir)
-		if err != nil || !strings.Contains(out.Answer, "Returned 2 object(s).") {
+		if err != nil || !strings.Contains(out.Answer, "1. Spring: ID 1") {
 			t.Fatalf("%v answer=%q", err, out.Answer)
 		}
 		if raw, _ := json.Marshal(out.RawData); strings.Contains(string(raw), tiktokTestToken) {

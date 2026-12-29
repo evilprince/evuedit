@@ -178,7 +178,7 @@ func (tiktokTool) RunContext(ctx context.Context, args []string, stdout, stderr 
 	_ = json.Unmarshal(data, &parsed)
 	result, err := json.MarshalIndent(map[string]any{
 		"action": *action,
-		"answer": tiktokAnswer(*action, parsed),
+		"answer": tiktokAnswer(*action, parsed, tiktokPeriod(*action, *datePreset, *since, *until)),
 		"data":   parsed,
 	}, "", "  ")
 	if err != nil {
@@ -228,32 +228,38 @@ func expandTikTokPath(path string) string {
 }
 
 // tiktokAnswer is a one-line readable summary shown as the job answer.
-func tiktokAnswer(action string, parsed any) string {
+func tiktokAnswer(action string, parsed any, period string) string {
 	object, _ := parsed.(map[string]any)
-	switch action {
-	case "list_report_options":
-		if metrics, ok := object["metrics"].([]any); ok {
-			return fmt.Sprintf("%d report metric(s) and %d data level(s) are supported.", len(metrics), len(asSlice(object["levels"])))
-		}
-	case "compare_periods":
-		if changes, ok := object["changes"].([]any); ok {
-			return fmt.Sprintf("Compared two periods across %d row(s).", len(changes))
-		}
+	if metrics, ok := object["metrics"].([]any); ok && action == "list_report_options" {
+		return fmt.Sprintf("%d report metric(s) and %d data level(s) are supported.", len(metrics), len(asSlice(object["levels"])))
 	}
-	if data, ok := object["data"].(map[string]any); ok {
-		if rows, ok := data["list"].([]any); ok {
-			noun := map[string]string{"list_advertisers": "advertiser(s)", "get_advertiser_info": "advertiser(s)", "list_objects": "object(s)", "get_insights": "report row(s)"}[action]
-			text := fmt.Sprintf("Returned %d %s.", len(rows), noun)
-			if info, ok := data["page_info"].(map[string]any); ok {
-				total, _ := info["total_number"].(float64)
-				if int(total) > len(rows) {
-					text += fmt.Sprintf(" %d in total; use --page to see more.", int(total))
-				}
-			}
-			return text
-		}
+	what := map[string]string{
+		"list_advertisers": "advertiser accounts", "get_advertiser_info": "account details", "list_objects": "campaigns or ads",
+		"get_insights": "results", "compare_periods": "results to compare",
+	}[action]
+	if action == "compare_periods" {
+		return adsAnswer("TikTok Ads", what, period, asSlice(object["changes"]), false)
 	}
-	return "Returned the requested TikTok Ads data."
+	data, _ := object["data"].(map[string]any)
+	rows := asSlice(data["list"])
+	info, _ := data["page_info"].(map[string]any)
+	total, _ := info["total_number"].(float64)
+	answer := adsAnswer("TikTok Ads", what, period, rows, false)
+	if int(total) > len(rows) {
+		answer += fmt.Sprintf("\nThere are %d in total; ask for the next page to see more.", int(total))
+	}
+	return answer
+}
+
+// tiktokPeriod words the range of a report request.
+func tiktokPeriod(action, preset, since, until string) string {
+	if action != "get_insights" && action != "compare_periods" {
+		return ""
+	}
+	if preset == "" && since == "" {
+		preset = "last_30d"
+	}
+	return adsPeriod(preset, since, until)
 }
 
 func asSlice(value any) []any {

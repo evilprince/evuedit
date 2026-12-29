@@ -195,6 +195,9 @@ export class EvueditJob {
 }
 
 export class EvueditClient {
+  // Lets a caller confirm that submitJob will not silently drop credentials.
+  supportsJobCredentials = true;
+
   constructor({ baseURL, token, adminToken, timeout = 30000, fetchImpl = globalThis.fetch } = {}) {
     if (!baseURL) throw new TypeError('baseURL is required');
     if (!token && !adminToken) throw new TypeError('token or adminToken is required');
@@ -406,8 +409,8 @@ export class EvueditClient {
     });
   }
 
-  submitJob({ module, options = {}, files = {}, signal } = {}, callback) {
-    const promise = this._submitJob({ module, options, files, signal }).then((snapshot) => new EvueditJob(this, snapshot));
+  submitJob({ module, options = {}, files = {}, credentials, signal } = {}, callback) {
+    const promise = this._submitJob({ module, options, files, credentials, signal }).then((snapshot) => new EvueditJob(this, snapshot));
     return withCallback(promise, callback);
   }
 
@@ -438,11 +441,13 @@ export class EvueditClient {
     return withCallback(this._downloadFile(jobId, fileName, options), callback);
   }
 
-  async _submitJob({ module, options, files, signal }) {
+  async _submitJob({ module, options, files, credentials, signal }) {
     if (!module) throw new TypeError('module is required');
     const form = new FormData();
     form.append('module', module);
     form.append('options', JSON.stringify(options));
+    // One end user's ad account, for a trusted backend. Needs the admin token.
+    if (credentials !== undefined) form.append('credentials', JSON.stringify(credentials));
     for (const [field, file] of Object.entries(files ?? {})) {
       if (typeof file === 'string') {
         const stream = createReadStream(file);

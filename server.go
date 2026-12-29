@@ -191,6 +191,7 @@ type serverJob struct {
 	id              string
 	module          string
 	ownerTokenID    string
+	credentials     *jobCredentials // memory only; cleared after the run
 	state           string
 	createdAt       time.Time
 	startedAt       *time.Time
@@ -919,6 +920,7 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 	moduleSeen := false
 	optionsJSON := "{}"
 	optionsSeen := false
+	var credentials *jobCredentials
 	uploads := make(map[string]string)
 	for partCount := 0; ; partCount++ {
 		part, partErr := reader.NextPart()
@@ -957,6 +959,21 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 				}
 				optionsSeen = true
 				optionsJSON = string(value)
+			case "credentials":
+				if requestPrincipal(r.Context()) != "admin" {
+					writeAPIError(w, http.StatusForbidden, "credentials_not_allowed", "credentials may be sent only with the server admin token")
+					return
+				}
+				if credentials != nil {
+					writeAPIError(w, http.StatusBadRequest, "duplicate_field", "credentials may be provided once")
+					return
+				}
+				parsed, parseErr := parseJobCredentials(value)
+				if parseErr != nil {
+					writeAPIError(w, http.StatusBadRequest, "invalid_credentials", parseErr.Error())
+					return
+				}
+				credentials = parsed
 			default:
 				writeAPIError(w, http.StatusBadRequest, "unknown_field", fmt.Sprintf("unknown multipart field %q", field))
 				return
@@ -998,6 +1015,10 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 	}
 	if module == "" {
 		writeAPIError(w, http.StatusBadRequest, "missing_module", "multipart field module is required")
+		return
+	}
+	if credentials != nil && module != credentials.module() {
+		writeAPIError(w, http.StatusBadRequest, "invalid_credentials", "these credentials apply only to the "+credentials.module()+" module")
 		return
 	}
 	isWorkflow := module == workflowModuleName
@@ -1043,6 +1064,7 @@ func (s *jobService) submit(w http.ResponseWriter, r *http.Request) {
 	}
 	job := newServerJob(s.rootCtx, id, module, workspace)
 	job.ownerTokenID = requestPrincipal(r.Context())
+	job.credentials = credentials
 	optionsData, err := json.Marshal(map[string][]string{"args": toolArgs})
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "options_error", "could not encode validated job options")
@@ -1305,7 +1327,7 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 				ext = ".jpg"
 			} else if module == "evubgrm" {
 				ext = ".png"
-			} else if module == "evumeta" || module == "evulinkedin" || module == "evutiktok" || module == "evumsads" {
+			} else if module == "evumeta" || module == "evulinkedin" || module == "evutiktok" || module == "evumsads" || module == "evuanalytics" {
 				ext = ".json"
 			} else if module == "evuinference" {
 				ext = ".png"
@@ -1784,6 +1806,10 @@ func (s *jobService) runJob(job *serverJob) {
 			return
 		}
 		jobContext := context.WithValue(job.ctx, serverJobExecutionKey{}, true)
+		if job.credentials != nil {
+			jobContext = job.credentials.attach(jobContext)
+			job.credentials = nil
+		}
 		if job.module == "evuinference" {
 			jobContext = context.WithValue(jobContext, inferenceUsageHookKey{}, func(task string, inputTokens, outputTokens int64) {
 				s.statsMu.Lock()

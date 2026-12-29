@@ -35,6 +35,7 @@ var tools = []Tool{
 	linkedinTool{},
 	tiktokTool{},
 	msadsTool{},
+	analyticsTool{},
 }
 
 func main() {

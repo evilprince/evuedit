@@ -163,7 +163,7 @@ func (metaTool) RunContext(ctx context.Context, args []string, stdout, stderr io
 	_ = json.Unmarshal(data, &parsed)
 	result, err := json.MarshalIndent(map[string]any{
 		"action": *action,
-		"answer": metaAnswer(*action, parsed),
+		"answer": metaAnswer(*action, parsed, metaPeriod(*action, *datePreset, *since, *until)),
 		"data":   parsed,
 	}, "", "  ")
 	if err != nil {
@@ -217,29 +217,29 @@ func expandMetaPath(path string) string {
 }
 
 // metaAnswer is a one-line readable summary shown as the job answer.
-func metaAnswer(action string, parsed any) string {
+func metaAnswer(action string, parsed any, period string) string {
 	object, _ := parsed.(map[string]any)
-	if rows, ok := object["data"].([]any); ok {
-		noun := map[string]string{
-			"list_ad_accounts": "ad account(s)", "list_objects": "object(s)",
-			"get_insights": "insight row(s)", "get_activities": "activity record(s)",
-		}[action]
-		if noun == "" {
-			noun = "record(s)"
-		}
-		text := fmt.Sprintf("Returned %d %s.", len(rows), noun)
-		if paging, ok := object["paging"].(map[string]any); ok && paging["hasNextPage"] == true {
-			text += " More results are available; pass the cursor in paging.cursors.after as --after."
-		}
-		return text
+	what := map[string]string{
+		"list_ad_accounts": "ad accounts", "get_ad_account": "account details", "list_objects": "campaigns or ads",
+		"get_object": "details", "get_insights": "results", "get_activities": "changes",
+	}[action]
+	rows, isList := object["data"].([]any)
+	if !isList && object != nil {
+		rows = []any{object}
 	}
-	if object != nil {
-		name, _ := object["name"].(string)
-		if name != "" {
-			return fmt.Sprintf("Returned %s.", name)
-		}
+	paging, _ := object["paging"].(map[string]any)
+	return adsAnswer("Meta Ads", what, period, rows, paging != nil && paging["hasNextPage"] == true)
+}
+
+// metaPeriod words the range of an insights or activity request.
+func metaPeriod(action, preset, since, until string) string {
+	if action == "get_insights" && preset == "" && since == "" {
+		preset = "last_30d"
 	}
-	return "Returned the requested Meta Ads data."
+	if action != "get_insights" && action != "get_activities" {
+		return ""
+	}
+	return adsPeriod(preset, since, until)
 }
 
 func printMetaHelp(w io.Writer) {

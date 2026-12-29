@@ -19,8 +19,8 @@ import (
 //go:embed tools/*/tools.json
 var plannerSchemas embed.FS
 
-const moduleSelectionInstructions = `Select the evuedit agent or agent combination and module plan that best matches the user's request. Use select_evuedit_module. Choose the inference agent and evuinference for text or data tasks the configured generate_text capability can perform: extracting fields from supplied text, including text copied from PDFs; summarizing, classifying, cleaning, normalizing, translating, rewriting, or transforming text; and converting supplied source text into structured output. Do not choose none for these tasks when the source text is included in the request or available as text input. The text capability accepts text prompts only; it cannot open or OCR a PDF file or read a local path by itself. For a request to generatively edit an input image according to a text instruction, choose evuinference and its image_to_image capability. For a request to animate a still image or photo into an AI-generated video, choose evuinference and its image_to_video capability when that capability is listed. For a raw PDF with no extracted text, choose none unless another listed tool can process it. For other image/video tasks, include inference only when text/image generation is also required. If the conversation context says a pending Google Ads asset batch exists, select evumarketing for an explicit request to upload/submit that batch or to reject/discard it. Choose the linkedin agent and evulinkedin for read-only questions about LinkedIn ad accounts, campaigns, campaign groups, creatives, spend, performance analytics, or audience demographics; it cannot create or change ads. Choose the msads agent and evumsads for read-only questions about Microsoft Advertising or Bing Ads accounts, campaigns, ad groups, ads, keywords, spend, or performance reports; it cannot create or change ads. Choose the tiktok agent and evutiktok for read-only questions about TikTok ad accounts, campaigns, ad groups, ads, spend, or performance reports; it cannot create or change ads. Choose the meta agent and evumeta for read-only questions about Facebook or Instagram (Meta) ad accounts, campaigns, ad sets, ads, creatives, spend, or performance insights; it cannot create or change ads. Use evumarketing only for Google Ads. Choose one module for a single operation. For a necessary multi-agent workflow, set module to the first step and list later compatible workflow modules in additional_modules in execution order. Do not add modules unless each performs a required transformation. Choose "none" only if no listed module can perform the request. Do not create CLI arguments in this step.`
-const argumentPlanningInstructions = `You are the evuedit CLI planner. Use the provided module function schemas for a single operation. For AI-generated video from a supplied image, choose image_to_video and use the user's image as file with the motion described in prompt. For generative edits to a supplied image, choose image_to_image and use the user's image as file with the requested edit in prompt. For text/data extraction or transformation from supplied text, choose generate_text and put the requested operation plus source material in its prompt. Preserve requested schemas and formats; do not omit fields or truncate intentionally. The text capability accepts text, not raw PDF files or local paths. If the request requires multiple sequential image transformations, call create_evuedit_workflow once with steps in execution order. The first step consumes the user's uploaded input; each later step consumes the immediately previous step's output. Put each step's module-specific arguments as a JSON object encoded in the arguments string. Never invent local paths for uploaded inputs. Preserve a file or logo path only when the user explicitly supplied it for a local CLI command, including evumarketing's upload_assets_to_google_ads action. Use null for other uploaded-input fields. If pending Google Ads assets exist, call upload_prepared_google_ads_assets only for an explicit current request to submit/upload them, and call reject_prepared_google_ads_assets only when the user asks to reject/discard them. Never upload pending assets on an ambiguous request. For evumeta, evulinkedin, evutiktok and evumsads use null for output and output_dir, and never put access tokens in arguments. Do not invent options or execute commands.`
+const moduleSelectionInstructions = `Select the evuedit agent or agent combination and module plan that best matches the user's request. Use select_evuedit_module. Choose the inference agent and evuinference for text or data tasks the configured generate_text capability can perform: extracting fields from supplied text, including text copied from PDFs; summarizing, classifying, cleaning, normalizing, translating, rewriting, or transforming text; and converting supplied source text into structured output. Do not choose none for these tasks when the source text is included in the request or available as text input. The text capability accepts text prompts only; it cannot open or OCR a PDF file or read a local path by itself. For a request to generatively edit an input image according to a text instruction, choose evuinference and its image_to_image capability. For a request to animate a still image or photo into an AI-generated video, choose evuinference and its image_to_video capability when that capability is listed. For a raw PDF with no extracted text, choose none unless another listed tool can process it. For other image/video tasks, include inference only when text/image generation is also required. If the conversation context says a pending Google Ads asset batch exists, select evumarketing for an explicit request to upload/submit that batch or to reject/discard it. Choose the linkedin agent and evulinkedin for read-only questions about LinkedIn ad accounts, campaigns, campaign groups, creatives, spend, performance analytics, or audience demographics; it cannot create or change ads. Choose the msads agent and evumsads for read-only questions about Microsoft Advertising or Bing Ads accounts, campaigns, ad groups, ads, keywords, spend, or performance reports; it cannot create or change ads. Choose the tiktok agent and evutiktok for read-only questions about TikTok ad accounts, campaigns, ad groups, ads, spend, or performance reports; it cannot create or change ads. Choose the meta agent and evumeta for read-only questions about Facebook or Instagram (Meta) ad accounts, campaigns, ad sets, ads, creatives, spend, or performance insights; it cannot create or change ads. Use evumarketing only for Google Ads. Choose the analytics agent and evuanalytics for questions about website or app traffic, visitors, page views, events or Google Analytics. Choose one module for a single operation. For a necessary multi-agent workflow, set module to the first step and list later compatible workflow modules in additional_modules in execution order. Do not add modules unless each performs a required transformation. Choose "none" only if no listed module can perform the request. Do not create CLI arguments in this step.`
+const argumentPlanningInstructions = `You are the evuedit CLI planner. Use the provided module function schemas for a single operation. For AI-generated video from a supplied image, choose image_to_video and use the user's image as file with the motion described in prompt. For generative edits to a supplied image, choose image_to_image and use the user's image as file with the requested edit in prompt. For text/data extraction or transformation from supplied text, choose generate_text and put the requested operation plus source material in its prompt. Preserve requested schemas and formats; do not omit fields or truncate intentionally. The text capability accepts text, not raw PDF files or local paths. If the request requires multiple sequential image transformations, call create_evuedit_workflow once with steps in execution order. The first step consumes the user's uploaded input; each later step consumes the immediately previous step's output. Put each step's module-specific arguments as a JSON object encoded in the arguments string. Never invent local paths for uploaded inputs. Preserve a file or logo path only when the user explicitly supplied it for a local CLI command, including evumarketing's upload_assets_to_google_ads action. Use null for other uploaded-input fields. If pending Google Ads assets exist, call upload_prepared_google_ads_assets only for an explicit current request to submit/upload them, and call reject_prepared_google_ads_assets only when the user asks to reject/discard them. Never upload pending assets on an ambiguous request. For evumeta, evulinkedin, evutiktok, evumsads and evuanalytics use null for output and output_dir, and never put access tokens in arguments. Do not invent options or execute commands.`
 
 type plannerModule struct {
 	Name        string
@@ -40,6 +40,7 @@ var plannerModules = []plannerModule{
 	{Name: "evulinkedin", Description: "Read-only LinkedIn Ads: list ad accounts, campaign groups, campaigns and creatives, get performance analytics (impressions, clicks, cost, conversions, leads) pivoted by campaign, creative or member demographics with CTR, CPM and CPC, and compare two periods through the LinkedIn Marketing API. It cannot create or change ads. Use evumeta for Facebook or Instagram and evumarketing for Google Ads."},
 	{Name: "evutiktok", Description: "Read-only TikTok Ads: list advertiser accounts, campaigns, ad groups and ads, get performance reports (spend, impressions, clicks, CTR, CPC, CPM, reach, video and conversion metrics) by campaign, ad group or ad, and compare two periods through the TikTok Business API. It cannot create or change ads. Use evumeta for Facebook or Instagram, evulinkedin for LinkedIn and evumarketing for Google Ads."},
 	{Name: "evumsads", Description: "Read-only Microsoft Advertising (Bing Ads): list accounts, campaigns, ad groups and ads, run campaign, ad group and keyword performance reports (impressions, clicks, CTR, CPC, spend, conversions), and compare two periods through the Microsoft Advertising API. It cannot create or change ads. Use evumeta for Facebook or Instagram, evulinkedin for LinkedIn, evutiktok for TikTok and evumarketing for Google Ads."},
+	{Name: "evuanalytics", Description: "Read-only Google Analytics 4: list properties, run reports on website and app users, sessions, page views, events and traffic sources, and realtime activity. It cannot change anything."},
 	{Name: "evuinference", Description: "Use enabled inference capabilities for text-to-image generation, image editing from an input image and prompt, and text/data extraction or transformation from supplied text: extract structured fields, summarize, classify, clean, normalize, translate, rewrite, or generate text. Text-only capabilities cannot read or OCR raw PDF files or local paths. Task/input contracts and limits are server-configured; provider, model, endpoints, and credentials stay server-side."},
 }
 
@@ -58,6 +59,7 @@ var plannerAgents = []plannerAgent{
 	{Name: "linkedin", Description: "Answer questions about LinkedIn ad accounts, campaigns, campaign groups, creatives, spend, performance analytics and audience demographics through the LinkedIn Marketing API. Read-only: it never creates or changes ads.", Modules: []string{"evulinkedin"}},
 	{Name: "tiktok", Description: "Answer questions about TikTok ad accounts, campaigns, ad groups, ads, spend and performance reports through the TikTok Business API. Read-only: it never creates or changes ads.", Modules: []string{"evutiktok"}},
 	{Name: "msads", Description: "Answer questions about Microsoft Advertising (Bing Ads) accounts, campaigns, ad groups, ads, keywords, spend and performance reports through the Microsoft Advertising API. Read-only: it never creates or changes ads.", Modules: []string{"evumsads"}},
+	{Name: "analytics", Description: "Answer questions about website and app traffic, visitors, page views, events and traffic sources from Google Analytics 4. Read-only.", Modules: []string{"evuanalytics"}},
 	{Name: "evumarketing", Description: "Manage Google Ads accounts and reporting through Google's API, with validation and approval before asset mutations.", Modules: []string{"evumarketing"}},
 }
 
@@ -232,8 +234,8 @@ func runEvuaiWithExecution(args []string, stdout, stderr io.Writer, usage *plann
 	suggestToolsPath := fs.String("suggest-tools", "", "Suggest a function call using only the caller-supplied tools in this JSON file")
 	agentDescription := fs.String("agent-description", "", "Description of the external agent for --suggest-tools")
 	modules := fs.String("module", "", "Comma-separated modules to consider (default: all modules)")
-	agentName := fs.String("agent", "", "Use one agent directly (image, video, inference, damage, meta, linkedin, tiktok, msads, or evumarketing), skipping module routing")
-	agentsArg := fs.String("agents", "", "Use one or more agents (comma-separated: image,video,inference,damage,meta,linkedin,tiktok,msads,evumarketing), skipping module routing")
+	agentName := fs.String("agent", "", "Use one agent directly (image, video, inference, damage, meta, linkedin, tiktok, msads, analytics, or evumarketing), skipping module routing")
+	agentsArg := fs.String("agents", "", "Use one or more agents (comma-separated: image,video,inference,damage,meta,linkedin,tiktok,msads,analytics,evumarketing), skipping module routing")
 	sessionName := fs.String("session", "", "Continue a named local conversation session")
 	model := fs.String("model", "", "Deprecated: evuai uses the configured generate_text inference capability")
 	hfModel := fs.String("hf-model", "", "Hugging Face fallback model (default: HF_MODEL or openai/gpt-oss-120b:cheapest)")
@@ -338,7 +340,7 @@ func runEvuaiWithExecution(args []string, stdout, stderr io.Writer, usage *plann
 			selectedTools = append(selectedTools, workflowPlannerTool(workflowPlannerModules(availableModules), selectedTools))
 		}
 		// Added after the workflow tool, so workflows cannot use it.
-		selectedTools, adsHint, err := withInferenceAdsReporting(selectedTools, selectedAgents, allowedModules)
+		selectedTools, adsHint, err := withInferenceReporting(selectedTools, selectedAgents, allowedModules)
 		if err != nil {
 			return err
 		}
@@ -506,19 +508,21 @@ func filterPendingGoogleAdsTools(tools []plannerTool, session *plannerSession, e
 	return filtered
 }
 
-// inferenceAdsReporting lists the ad platforms the inference agent can report on.
-var inferenceAdsReporting = []struct{ module, function, hint string }{
+// inferenceReporting lists the ad and analytics sources the inference agent can
+// report on.
+var inferenceReporting = []struct{ module, function, hint string }{
 	{"evumarketing", "run_google_marketing", " For a question about Google Ads accounts, campaigns, spend or performance, call run_google_marketing instead of generating text."},
 	{"evumeta", "run_meta_ads", " For a question about Facebook or Instagram (Meta) ad accounts, campaigns, spend or performance, call run_meta_ads instead of generating text."},
 	{"evulinkedin", "run_linkedin_ads", " For a question about LinkedIn ad accounts, campaigns, spend or performance, call run_linkedin_ads instead of generating text."},
 	{"evutiktok", "run_tiktok_ads", " For a question about TikTok ad accounts, campaigns, spend or performance, call run_tiktok_ads instead of generating text."},
 	{"evumsads", "run_msads", " For a question about Microsoft Advertising or Bing Ads accounts, campaigns, keywords, spend or performance, call run_msads instead of generating text."},
+	{"evuanalytics", "run_google_analytics", " For a question about website or app traffic, visitors, page views, events or Google Analytics, call run_google_analytics instead of generating text."},
 }
 
-// withInferenceAdsReporting lets the inference agent answer Google, Meta,
-// LinkedIn, TikTok and Microsoft Ads questions. It adds only the query functions, never the upload functions,
-// and respects a --module restriction. The returned hint is added to the prompt.
-func withInferenceAdsReporting(tools []plannerTool, agents []string, allowed []plannerModule) ([]plannerTool, string, error) {
+// withInferenceReporting lets the inference agent answer ads and analytics
+// questions. It adds only the query functions, never the upload functions, and
+// respects a --module restriction. The returned hint is added to the prompt.
+func withInferenceReporting(tools []plannerTool, agents []string, allowed []plannerModule) ([]plannerTool, string, error) {
 	inference := false
 	for _, agent := range agents {
 		inference = inference || strings.EqualFold(strings.TrimSpace(agent), "inference")
@@ -535,7 +539,7 @@ func withInferenceAdsReporting(tools []plannerTool, agents []string, allowed []p
 		present[tool.Name] = true
 	}
 	hints := ""
-	for _, ads := range inferenceAdsReporting {
+	for _, ads := range inferenceReporting {
 		if !permitted[ads.module] || present[ads.function] {
 			continue // not allowed, or its own agent was selected too
 		}
@@ -578,7 +582,7 @@ func modulesForPlannerAgents(agentNames []string, allowed []plannerModule) ([]pl
 			}
 		}
 		if selected == nil {
-			return nil, fmt.Errorf("unknown agent %q; available agents: image, video, inference, damage, meta, linkedin, tiktok, msads, evumarketing", agentName)
+			return nil, fmt.Errorf("unknown agent %q; available agents: image, video, inference, damage, meta, linkedin, tiktok, msads, analytics, evumarketing", agentName)
 		}
 		for _, module := range selected.Modules {
 			agentSet[module] = true
@@ -668,6 +672,9 @@ func plannerAgentForModule(module string) string {
 	}
 	if module == "evumsads" {
 		return "msads"
+	}
+	if module == "evuanalytics" {
+		return "analytics"
 	}
 	return agentForWorkflowModule(module)
 }
@@ -1165,10 +1172,10 @@ func plannerCommand(call plannerOutput) (string, []string, string, string, error
 		return "", nil, "", "", fmt.Errorf("decode arguments for %s: %w", call.Name, err)
 	}
 	module := ""
-	for _, candidate := range []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads", "evumarketing", "evudamage", "evumeta", "evulinkedin", "evutiktok", "evumsads", "evuinference"} {
+	for _, candidate := range []string{"preset", "evufilters", "evubgrm", "evuthumb", "evumotion", "evuads", "evumarketing", "evudamage", "evumeta", "evulinkedin", "evutiktok", "evumsads", "evuanalytics", "evuinference"} {
 		isInferenceTool := candidate == "evuinference" && (strings.Contains(call.Name, "generate_image") || strings.Contains(call.Name, "generate_text") || strings.Contains(call.Name, "image_to_image") || strings.Contains(call.Name, "image_to_video"))
 		isGoogleAdsTool := candidate == "evumarketing" && (call.Name == "upload_assets_to_google_ads" || call.Name == "upload_prepared_google_ads_assets" || call.Name == "reject_prepared_google_ads_assets")
-		if isInferenceTool || isGoogleAdsTool || candidate != "evuinference" && strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads", "evumarketing": "google_marketing", "evudamage": "detect_vehicle_damage", "evumeta": "meta_ads", "evulinkedin": "linkedin_ads", "evutiktok": "tiktok_ads", "evumsads": "msads"}[candidate]) {
+		if isInferenceTool || isGoogleAdsTool || candidate != "evuinference" && strings.Contains(call.Name, map[string]string{"preset": "preset", "evufilters": "image_filters", "evubgrm": "remove_image_background", "evuthumb": "thumbnail", "evumotion": "motion_video", "evuads": "google_ads", "evumarketing": "google_marketing", "evudamage": "detect_vehicle_damage", "evumeta": "meta_ads", "evulinkedin": "linkedin_ads", "evutiktok": "tiktok_ads", "evumsads": "msads", "evuanalytics": "google_analytics"}[candidate]) {
 			module = candidate
 			break
 		}
