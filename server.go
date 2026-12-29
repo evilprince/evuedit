@@ -27,6 +27,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"evuedit/internal/evuanalytics"
 	"evuedit/internal/evulinkedin"
 	"evuedit/internal/evumeta"
 	"evuedit/internal/evumsads"
@@ -687,6 +688,9 @@ func (s *jobService) capabilities(w http.ResponseWriter) {
 		if module.Name == "evutiktok" && !evutiktok.Configured() {
 			continue // advertised only when this server has TIKTOK_ACCESS_TOKEN
 		}
+		if module.Name == "evuanalytics" && !evuanalytics.Configured() {
+			continue // advertised only when this server has Google Analytics credentials
+		}
 		if module.Name == "evudamage" && !damageRuntimeAvailable() {
 			continue // advertised only when this server has the damage runtime and weights
 		}
@@ -1305,7 +1309,7 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 				ext = ".jpg"
 			} else if module == "evubgrm" {
 				ext = ".png"
-			} else if module == "evumeta" || module == "evulinkedin" || module == "evutiktok" || module == "evumsads" {
+			} else if module == "evumeta" || module == "evulinkedin" || module == "evutiktok" || module == "evumsads" || module == "evuanalytics" {
 				ext = ".json"
 			} else if module == "evuinference" {
 				ext = ".png"
