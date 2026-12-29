@@ -23,7 +23,7 @@
             "string",
             "null"
           ],
-          "description": "Numeric TikTok advertiser ID. Required except for list_advertisers and list_report_options."
+          "description": "Numeric TikTok advertiser ID. Needed except for list_advertisers and list_report_options. Use null when the user names no ID: the first configured advertiser is used. Never invent an ID."
         },
         "object_type": {
           "type": [

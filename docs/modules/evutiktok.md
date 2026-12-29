@@ -8,7 +8,7 @@ Set these on the machine running `evuedit`. Never pass the token as a flag or pu
 
 ```sh
 export TIKTOK_ACCESS_TOKEN="your-tiktok-business-access-token"
-export TIKTOK_ADVERTISER_IDS="7000000000001,7000000000002"   # advertiser accounts the token may read
+export TIKTOK_ADVERTISER_IDS="7000000000001,7000000000002"   # accounts the token may read; the first is used when none is named
 ```
 
 `TIKTOK_ADVERTISER_IDS` lists the accounts for `list_advertisers` and restricts every call to those accounts, so the app secret is never needed. Without it, pass `--advertiser-id` yourself on each call.

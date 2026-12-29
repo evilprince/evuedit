@@ -73,6 +73,15 @@ func (msadsTool) RunContext(ctx context.Context, args []string, stdout, stderr i
 		return errors.New("--max-rows must be positive")
 	}
 
+	// Fill the first configured account, and the campaign level for reports,
+	// when the request names none.
+	if *action != "list_accounts" && *action != "list_report_options" {
+		*accountID = defaultMsadsAccount(*accountID)
+	}
+	if (*action == "get_report" || *action == "compare_periods") && strings.TrimSpace(*reportType) == "" {
+		*reportType = "campaign"
+	}
+
 	arguments := map[string]any{}
 	put := func(key, value string) {
 		if strings.TrimSpace(value) != "" {
@@ -181,6 +190,15 @@ func (msadsTool) RunContext(ctx context.Context, args []string, stdout, stderr i
 	}
 	fmt.Fprintf(stdout, "Created %s\n", outPath)
 	return nil
+}
+
+// defaultMsadsAccount falls back to the first ID in MSADS_ACCOUNT_IDS.
+func defaultMsadsAccount(flagValue string) string {
+	if strings.TrimSpace(flagValue) != "" {
+		return flagValue
+	}
+	first, _, _ := strings.Cut(os.Getenv("MSADS_ACCOUNT_IDS"), ",")
+	return strings.TrimSpace(first)
 }
 
 func expandMsadsPath(path string) string {

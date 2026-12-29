@@ -76,6 +76,11 @@ func (tiktokTool) RunContext(ctx context.Context, args []string, stdout, stderr 
 		return errors.New("--page and --page-size must be positive")
 	}
 
+	// Fill the first configured advertiser when the request names none.
+	if *action != "list_advertisers" && *action != "list_report_options" {
+		*advertiserID = defaultTikTokAdvertiser(*advertiserID)
+	}
+
 	arguments := map[string]any{}
 	put := func(key, value string) {
 		if strings.TrimSpace(value) != "" {
@@ -199,6 +204,15 @@ func (tiktokTool) RunContext(ctx context.Context, args []string, stdout, stderr 
 	}
 	fmt.Fprintf(stdout, "Created %s\n", outPath)
 	return nil
+}
+
+// defaultTikTokAdvertiser falls back to the first ID in TIKTOK_ADVERTISER_IDS.
+func defaultTikTokAdvertiser(flagValue string) string {
+	if strings.TrimSpace(flagValue) != "" {
+		return flagValue
+	}
+	first, _, _ := strings.Cut(os.Getenv("TIKTOK_ADVERTISER_IDS"), ",")
+	return strings.TrimSpace(first)
 }
 
 func expandTikTokPath(path string) string {

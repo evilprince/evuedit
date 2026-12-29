@@ -12,7 +12,7 @@ Set these on the machine running `evuedit`. Never pass them as flags or put them
 export MSADS_ACCESS_TOKEN="a Microsoft Advertising OAuth access token"
 export MSADS_DEVELOPER_TOKEN="your Microsoft Advertising developer token"
 export MSADS_CUSTOMER_ID="1234567"            # needed for campaigns and reports
-export MSADS_ACCOUNT_IDS="111111,222222"      # optional allow-list of accounts
+export MSADS_ACCOUNT_IDS="111111,222222"      # optional allow-list; the first is used when none is named
 # Optional: MSADS_SANDBOX=true uses Microsoft's sandbox.
 # Optional, to renew an expired access token in memory (nothing is written to disk):
 export MSADS_CLIENT_ID="..." MSADS_REFRESH_TOKEN="..."   # plus MSADS_CLIENT_SECRET for web apps

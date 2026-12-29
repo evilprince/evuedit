@@ -252,6 +252,10 @@ func fillUnusedArguments(name string, arguments json.RawMessage) json.RawMessage
 		keys = []string{"account_id", "object_id", "parent_id", "object_type", "fields", "level", "date_preset", "since", "until", "time_increment", "breakdowns", "effective_status", "limit", "after", "output", "output_dir"}
 	case "run_linkedin_ads":
 		keys = []string{"account_id", "object_type", "object_id", "account_type", "status", "campaign_group_id", "campaign_id", "pivot", "time_granularity", "date_preset", "since", "until", "compare_since", "compare_until", "campaign_ids", "campaign_group_ids", "metrics", "page_size", "page_token", "output", "output_dir"}
+	case "run_tiktok_ads":
+		keys = []string{"advertiser_id", "object_type", "status", "data_level", "time_granularity", "breakdowns", "date_preset", "since", "until", "compare_since", "compare_until", "campaign_ids", "adgroup_ids", "ad_ids", "metrics", "fields", "page", "page_size", "output", "output_dir"}
+	case "run_msads":
+		keys = []string{"account_id", "object_type", "campaign_id", "adgroup_id", "campaign_type", "report_type", "columns", "aggregation", "date_preset", "since", "until", "compare_since", "compare_until", "campaign_ids", "max_rows", "output", "output_dir"}
 	default:
 		return arguments
 	}
