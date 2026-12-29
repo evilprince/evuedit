@@ -22,7 +22,7 @@
             "string",
             "null"
           ],
-          "description": "Numeric Microsoft Advertising account ID. Required except for list_accounts and list_report_options."
+          "description": "Numeric Microsoft Advertising account ID. Needed except for list_accounts and list_report_options. Use null when the user names no ID: the first configured account is used. Never invent an ID."
         },
         "object_type": {
           "type": [
@@ -63,7 +63,7 @@
             "string",
             "null"
           ],
-          "description": "Report level for get_report and compare_periods.",
+          "description": "Report level for get_report and compare_periods; null uses campaign.",
           "enum": [
             "campaign",
             "adgroup",
