@@ -86,18 +86,25 @@ func (analyticsTool) RunContext(ctx context.Context, args []string, stdout, stde
 		}
 	}
 
-	client, err := newAnalyticsClient(ctx)
-	if err != nil {
-		return err
-	}
+	var client *evuanalytics.Client
 	property := *propertyID
-	if strings.TrimSpace(property) == "" {
-		property = os.Getenv("GOOGLE_ANALYTICS_PROPERTY_ID")
+	// A job that carries a user's account uses only that account and its property.
+	if user, _ := ctx.Value(googleAnalyticsCredentialsKey{}).(*googleAnalyticsCredentials); user != nil {
+		client, property = newUserAnalyticsClient(user.AccessToken), user.PropertyID
+	} else {
+		var err error
+		if client, err = newAnalyticsClient(ctx); err != nil {
+			return err
+		}
+		if strings.TrimSpace(property) == "" {
+			property = os.Getenv("GOOGLE_ANALYTICS_PROPERTY_ID")
+		}
 	}
 	request := evuanalytics.Request{PropertyID: property, Metrics: *metrics, Dimensions: *dimensions, StartDate: *startDate, EndDate: *endDate, OrderBy: *orderBy, Limit: *limit, Offset: *offset}
 
 	var data any
 	var answer string
+	var err error
 	switch *action {
 	case "list_properties":
 		properties, listErr := client.ListProperties(ctx)

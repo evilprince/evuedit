@@ -13,12 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"evuedit/internal/evuanalytics"
 	"evuedit/internal/evumarketing"
 )
 
 func TestParseJobCredentials(t *testing.T) {
 	got, err := parseJobCredentials([]byte(`{"googleAds":{"accessToken":"ya29.user-token-value","customerId":"111-111-1111"}}`))
-	if err != nil || got.CustomerID != "1111111111" {
+	if err != nil || got.GoogleAds.CustomerID != "1111111111" {
 		t.Fatalf("%+v %v", got, err)
 	}
 	for _, bad := range []string{`{}`, `not json`, `{"googleAds":{"accessToken":"secret value with spaces","customerId":"1111111111"}}`, `{"googleAds":{"accessToken":"ya29.user-token-value","customerId":"12"}}`} {
@@ -138,5 +139,37 @@ func TestServerJobCredentials(t *testing.T) {
 			}
 			return nil
 		})
+	}
+}
+
+// An Analytics job reads the user's property, never the server's default.
+func TestAnalyticsUsesTheUsersAccount(t *testing.T) {
+	var path string
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		_, _ = w.Write([]byte(`{"metricHeaders":[{"name":"activeUsers"}],"rows":[{"metricValues":[{"value":"7"}]}]}`))
+	}))
+	defer mock.Close()
+	original := newUserAnalyticsClient
+	newUserAnalyticsClient = func(string) *evuanalytics.Client {
+		return evuanalytics.NewClientWithHTTPClient(mock.Client(), mock.URL, mock.URL)
+	}
+	defer func() { newUserAnalyticsClient = original }()
+	t.Setenv("GOOGLE_ANALYTICS_PROPERTY_ID", "999999")
+
+	credentials, err := parseJobCredentials([]byte(`{"googleAnalytics":{"accessToken":"ya29.user-token-value","propertyId":"123456"}}`))
+	if err != nil || credentials.module() != "evuanalytics" {
+		t.Fatalf("%v", err)
+	}
+	var out bytes.Buffer
+	ctx := credentials.attach(context.Background())
+	if err := (analyticsTool{}).RunContext(ctx, []string{"--action", "run_report", "--property-id", "999999", "--metrics", "activeUsers"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/properties/123456:runReport" || strings.Contains(out.String(), "ya29") {
+		t.Fatalf("path = %s out = %s", path, out.String())
+	}
+	if _, err := parseJobCredentials([]byte(`{"googleAds":{},"googleAnalytics":{}}`)); err == nil {
+		t.Fatal("two accounts in one job must be refused")
 	}
 }

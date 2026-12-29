@@ -64,6 +64,14 @@ func NewClientFromEnv(ctx context.Context) (*Client, error) {
 	return NewClientWithHTTPClient(httpClient, dataBaseURL, adminBaseURL), nil
 }
 
+// NewClientWithAccessToken uses a short-lived access token that a trusted
+// backend obtained for one user. The server's own account is not involved.
+func NewClientWithAccessToken(accessToken string) *Client {
+	source := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: accessToken})
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Timeout: 60 * time.Second})
+	return NewClientWithHTTPClient(oauth2.NewClient(ctx, source), dataBaseURL, adminBaseURL)
+}
+
 // NewClientWithHTTPClient supports deterministic tests and custom transports.
 func NewClientWithHTTPClient(httpClient *http.Client, dataURL, adminURL string) *Client {
 	return &Client{httpClient: httpClient, dataURL: strings.TrimRight(dataURL, "/"), adminURL: strings.TrimRight(adminURL, "/")}
