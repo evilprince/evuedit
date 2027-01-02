@@ -15,6 +15,7 @@ import (
 
 	"evuedit/internal/evuanalytics"
 	"evuedit/internal/evumarketing"
+	"evuedit/internal/evumeta"
 )
 
 func TestParseJobCredentials(t *testing.T) {
@@ -170,6 +171,40 @@ func TestAnalyticsUsesTheUsersAccount(t *testing.T) {
 		t.Fatalf("path = %s out = %s", path, out.String())
 	}
 	if _, err := parseJobCredentials([]byte(`{"googleAds":{},"googleAnalytics":{}}`)); err == nil {
+		t.Fatal("two accounts in one job must be refused")
+	}
+}
+
+// A Meta job reads the user's account with the user's token, never the server's.
+func TestMetaUsesTheUsersAccount(t *testing.T) {
+	var path, token, proof string
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, token, proof = r.URL.Path, r.URL.Query().Get("access_token"), r.URL.Query().Get("appsecret_proof")
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer mock.Close()
+	original := newUserMetaClient
+	newUserMetaClient = func(token string) *evumeta.Client {
+		return evumeta.NewClientWithHTTPClient(mock.Client(), mock.URL, token, "")
+	}
+	defer func() { newUserMetaClient = original }()
+	t.Setenv("META_ACCESS_TOKEN", "server-token")
+	t.Setenv("META_APP_SECRET", "server-secret")
+	t.Setenv("META_AD_ACCOUNT_ID", "999999")
+
+	credentials, err := parseJobCredentials([]byte(`{"metaAds":{"accessToken":"EAAuserTokenValue","accountId":"act_123456"}}`))
+	if err != nil || credentials.module() != "evumeta" {
+		t.Fatalf("%v", err)
+	}
+	var out bytes.Buffer
+	ctx := credentials.attach(context.Background())
+	if err := (metaTool{}).RunContext(ctx, []string{"--action", "get_insights"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/act_123456/insights" || token != "EAAuserTokenValue" || proof != "" || strings.Contains(out.String(), "EAAuser") {
+		t.Fatalf("path = %s proof = %q out = %s", path, proof, out.String())
+	}
+	if _, err := parseJobCredentials([]byte(`{"metaAds":{},"googleAds":{}}`)); err == nil {
 		t.Fatal("two accounts in one job must be refused")
 	}
 }

@@ -72,14 +72,26 @@ func (metaTool) RunContext(ctx context.Context, args []string, stdout, stderr io
 		return errors.New("--limit must be positive")
 	}
 
+	// A job that carries a user's account uses only that token and account.
+	user, _ := ctx.Value(metaAdsCredentialsKey{}).(*metaAdsCredentials)
+	defaultAccount := defaultMetaAccount
+	if user != nil {
+		defaultAccount = func(named string) string {
+			if strings.TrimSpace(named) != "" {
+				return named
+			}
+			return user.AccountID
+		}
+	}
+
 	// Fill the configured account when the request names none.
 	switch *action {
 	case "get_ad_account":
-		*accountID = defaultMetaAccount(*accountID)
+		*accountID = defaultAccount(*accountID)
 	case "list_objects":
-		*parentID = defaultMetaAccount(*parentID)
+		*parentID = defaultAccount(*parentID)
 	case "get_insights", "get_activities":
-		*objectID = defaultMetaAccount(*objectID)
+		*objectID = defaultAccount(*objectID)
 	}
 
 	arguments := map[string]any{}
@@ -147,8 +159,11 @@ func (metaTool) RunContext(ctx context.Context, args []string, stdout, stderr io
 		}
 	}
 
-	client, err := newMetaClient()
-	if err != nil {
+	var client *evumeta.Client
+	var err error
+	if user != nil {
+		client = newUserMetaClient(user.AccessToken)
+	} else if client, err = newMetaClient(); err != nil {
 		return err
 	}
 	encoded, err := json.Marshal(arguments)

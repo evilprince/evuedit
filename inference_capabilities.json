@@ -35,13 +35,54 @@
       "inputs": ["prompt"],
       "settings": ["max_tokens"],
       "limits": {
-        "promptCharacters": 32000,
+        "promptCharacters": 100000,
         "maxTokens": 8192,
         "maxOutputBytes": 1048576,
         "timeoutSeconds": 300,
         "retryUnavailable": 0
       },
       "licenseNotes": "Qwen License. Review the Qwen2.5 model license and applicable use restrictions before deployment.",
+      "estimatedCostUSD": null
+    },
+    {
+      "name": "analyze_text",
+      "description": "Extract data from supplied text or analyse it, using the DeepSeek V4 Pro conversational language model.",
+      "task": "text-generation",
+      "provider": "huggingface",
+      "model": "deepseek-ai/DeepSeek-V4-Pro-0813:cheapest",
+      "providerModelID": "deepseek-ai/DeepSeek-V4-Pro-0813:cheapest",
+      "enabled": true,
+      "inputs": ["prompt"],
+      "settings": ["max_tokens"],
+      "limits": {
+        "promptCharacters": 100000,
+        "maxTokens": 8192,
+        "maxOutputBytes": 1048576,
+        "timeoutSeconds": 300,
+        "retryUnavailable": 0
+      },
+      "licenseNotes": "Review the DeepSeek-V4-Pro model license and applicable use restrictions before deployment.",
+      "estimatedCostUSD": null
+    },
+    {
+      "name": "read_image",
+      "description": "Read a photo with a prompt and answer with text or JSON, using the Qwen3-VL vision language model.",
+      "task": "image-to-text",
+      "provider": "huggingface",
+      "model": "Qwen/Qwen3-VL-235B-A22B-Instruct:cheapest",
+      "providerModelID": "Qwen/Qwen3-VL-235B-A22B-Instruct:cheapest",
+      "enabled": true,
+      "inputs": ["prompt", "image"],
+      "settings": ["max_tokens"],
+      "limits": {
+        "promptCharacters": 32000,
+        "maxTokens": 8192,
+        "maxInputBytes": 10485760,
+        "maxOutputBytes": 1048576,
+        "timeoutSeconds": 300,
+        "retryUnavailable": 0
+      },
+      "licenseNotes": "Review the Qwen3-VL model license and applicable use restrictions before deployment.",
       "estimatedCostUSD": null
     },
     {

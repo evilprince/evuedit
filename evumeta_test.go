@@ -134,7 +134,7 @@ func TestPlannerKnowsMetaModule(t *testing.T) {
 	}
 }
 
-func TestMetaCapabilityAdvertisedOnlyWithToken(t *testing.T) {
+func TestMetaCapabilityAdvertisedWithoutServerToken(t *testing.T) {
 	list := func() string {
 		service := newJobService(serverOptions{token: "test-token", dataDir: t.TempDir(), maxBytes: 1 << 20})
 		server := newInferenceTestServer(t, service)
@@ -149,8 +149,9 @@ func TestMetaCapabilityAdvertisedOnlyWithToken(t *testing.T) {
 		return string(data)
 	}
 	t.Setenv("META_ACCESS_TOKEN", "")
-	if strings.Contains(list(), `"evumeta"`) {
-		t.Fatal("evumeta advertised without META_ACCESS_TOKEN")
+	// Jobs can carry a user's own account, so no server token is needed.
+	if !strings.Contains(list(), `"evumeta"`) {
+		t.Fatal("evumeta not advertised without META_ACCESS_TOKEN")
 	}
 	t.Setenv("META_ACCESS_TOKEN", metaTestToken)
 	body := list()

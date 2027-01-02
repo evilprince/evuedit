@@ -66,10 +66,11 @@ export interface TokenStatsResponse {
 }
 
 export interface SubmitJobOptions {
-  /** One end user's Google account. Server admin token only; never stored. */
+  /** One end user's Google or Meta account. Server admin token only; never stored. */
   credentials?:
     | { googleAds: { accessToken: string; customerId: string } }
-    | { googleAnalytics: { accessToken: string; propertyId?: string } };
+    | { googleAnalytics: { accessToken: string; propertyId?: string } }
+    | { metaAds: { accessToken: string; accountId?: string } };
   module: string;
   options?: Record<string, unknown>;
   files?: Record<string, string | { path: string; filename?: string } | { data: Buffer | Uint8Array; filename: string }>;

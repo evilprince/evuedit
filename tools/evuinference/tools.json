@@ -24,7 +24,7 @@
       "type": "object",
       "properties": {
         "capability": { "type": "string", "enum": ["generate_text"], "description": "Select the long-text generation capability." },
-        "prompt": { "type": "string", "description": "The requested text/data operation plus its source text. For extraction, state the desired fields or schema and include the source text (or PDF text already extracted by another tool). Maximum 32000 characters." },
+        "prompt": { "type": "string", "description": "The requested text/data operation plus its source text. For extraction, state the desired fields or schema and include the source text (or PDF text already extracted by another tool). Maximum 100000 characters." },
         "max_tokens": { "type": "integer", "description": "Maximum generated tokens, from 1 through 8192." },
         "output": { "type": "string", "description": "Output text filename, not a path. Use a .txt filename." }
       },
@@ -64,6 +64,85 @@
         "output": { "type": "string", "description": "Output MP4 filename, not a path." }
       },
       "required": ["capability", "file", "prompt", "duration", "output"],
+      "additionalProperties": false
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "analyze_text",
+    "description": "Extract data from supplied text or analyse it. Use this instead of generate_text for extraction and analysis.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "capability": {
+          "type": "string",
+          "enum": [
+            "analyze_text"
+          ],
+          "description": "Select the data extraction and analysis capability."
+        },
+        "prompt": {
+          "type": "string",
+          "description": "The requested text/data operation plus its source text. For extraction, state the desired fields or schema and include the source text (or PDF text already extracted by another tool). Maximum 100000 characters."
+        },
+        "max_tokens": {
+          "type": "integer",
+          "description": "Maximum generated tokens, from 1 through 8192."
+        },
+        "output": {
+          "type": "string",
+          "description": "Output text filename, not a path. Use a .txt filename."
+        }
+      },
+      "required": [
+        "capability",
+        "prompt",
+        "max_tokens",
+        "output"
+      ],
+      "additionalProperties": false
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "read_image",
+    "description": "Read a photo, such as a vehicle photo, and answer the prompt about it with text or JSON. It does not edit the photo.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "capability": {
+          "type": "string",
+          "enum": [
+            "read_image"
+          ],
+          "description": "Select photo reading."
+        },
+        "file": {
+          "type": ["string", "null"],
+          "description": "Photo to read (PNG, JPEG, or WebP). Use null when the photo is uploaded."
+        },
+        "prompt": {
+          "type": "string",
+          "description": "What to find in the photo, and the answer format."
+        },
+        "max_tokens": {
+          "type": "integer",
+          "description": "Maximum generated tokens, from 1 through 8192."
+        },
+        "output": {
+          "type": "string",
+          "description": "Output text filename, not a path. Use a .txt filename."
+        }
+      },
+      "required": [
+        "capability",
+        "file",
+        "prompt",
+        "max_tokens",
+        "output"
+      ],
       "additionalProperties": false
     },
     "strict": true
