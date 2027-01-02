@@ -15,7 +15,7 @@ func TestModulesForPlannerAgent(t *testing.T) {
 	}{
 		{name: "image includes image modules", agent: "image", allowed: plannerModules, want: []string{"evufilters", "evubgrm", "evuthumb", "evuads"}},
 		{name: "video includes video modules", agent: "video", allowed: plannerModules, want: []string{"preset", "evumotion"}},
-		{name: "inference is a separate agent", agent: "inference", allowed: plannerModules, want: []string{"evuinference"}},
+		{name: "inference is a separate agent", agent: "inference", allowed: plannerModules, want: []string{"evubgrm", "evuinference"}},
 		{name: "module list narrows agent", agent: "image", allowed: []plannerModule{plannerModules[3], plannerModules[4]}, want: []string{"evuthumb"}},
 	}
 	for _, tt := range tests {

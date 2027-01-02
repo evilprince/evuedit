@@ -28,7 +28,6 @@ import (
 	"github.com/coder/websocket"
 
 	"evuedit/internal/evulinkedin"
-	"evuedit/internal/evumeta"
 	"evuedit/internal/evumsads"
 	"evuedit/internal/evutiktok"
 )
@@ -676,9 +675,6 @@ func (s *jobService) capabilities(w http.ResponseWriter) {
 				continue
 			}
 		}
-		if module.Name == "evumeta" && !evumeta.Configured() {
-			continue // advertised only when this server has META_ACCESS_TOKEN
-		}
 		if module.Name == "evulinkedin" && !evulinkedin.Configured() {
 			continue // advertised only when this server has LINKEDIN_ACCESS_TOKEN
 		}
@@ -1307,6 +1303,13 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 		properties = append(properties, key)
 	}
 	if _, hasOutput := schema.Properties["output"]; hasOutput {
+		// A planner may name a text answer after its format, such as answer.json; text jobs write .txt.
+		if module == "evuinference" && isTextCapability(options["capability"]) {
+			var name string
+			if json.Unmarshal(options["output"], &name) == nil && !strings.EqualFold(filepath.Ext(name), ".txt") {
+				delete(options, "output")
+			}
+		}
 		if raw, exists := options["output"]; !exists || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			ext := filepath.Ext(uploads["file"])
 			if formatRaw := options["format"]; len(formatRaw) > 0 {
@@ -1334,7 +1337,7 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 				if raw := options["capability"]; len(raw) > 0 {
 					var capability string
 					_ = json.Unmarshal(raw, &capability)
-					if capability == "generate_text" {
+					if isTextCapability(options["capability"]) {
 						ext = ".txt"
 					} else if capability == "image_to_video" {
 						ext = ".mp4"
@@ -1403,6 +1406,12 @@ func buildJobArgs(module string, options map[string]json.RawMessage, uploads map
 		}
 	}
 	return args, nil
+}
+
+func isTextCapability(raw json.RawMessage) bool {
+	var capability string
+	_ = json.Unmarshal(raw, &capability)
+	return capability == "generate_text" || capability == "analyze_text" || capability == "read_image"
 }
 
 func inferenceJobDefinition(options map[string]json.RawMessage) (plannerTool, error) {
@@ -1815,7 +1824,7 @@ func (s *jobService) runJob(job *serverJob) {
 				s.statsMu.Lock()
 				defer s.statsMu.Unlock()
 				stats := &s.statsForPrincipalLocked(job.ownerTokenID).HuggingFace
-				if task == "text-generation" {
+				if isTextTask(task) {
 					stats.TextGenerationRequests++
 					stats.InputTokens += inputTokens
 					stats.OutputTokens += outputTokens

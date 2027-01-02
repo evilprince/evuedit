@@ -67,6 +67,13 @@ func NewClientFromEnv() (*Client, error) {
 	return c, nil
 }
 
+// NewClientWithAccessToken uses an access token that a trusted backend holds
+// for one user. The server's own token and app secret are not involved.
+func NewClientWithAccessToken(token string) *Client {
+	return NewClientWithHTTPClient(&http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		graphHost+"/"+DefaultAPIVersion, token, "")
+}
+
 // NewClientWithHTTPClient supports deterministic tests and custom transports.
 func NewClientWithHTTPClient(httpClient *http.Client, baseURL, token, appSecret string) *Client {
 	return &Client{httpClient: httpClient, baseURL: strings.TrimRight(baseURL, "/"), token: token, appSecret: appSecret, backoff: time.Second}
