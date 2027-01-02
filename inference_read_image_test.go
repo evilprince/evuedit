@@ -136,3 +136,14 @@ func TestPlannedTextAnswersGetEnoughTokens(t *testing.T) {
 		}
 	}
 }
+
+// The Evu AI page always asks the inference agent, so background removal must be reachable from it.
+func TestInferenceAgentCanRemoveBackgrounds(t *testing.T) {
+	modules, err := modulesForPlannerAgent("inference", plannerModules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := plannerModuleNames(modules); !strings.Contains(names, "evubgrm") || !strings.Contains(names, "evuinference") {
+		t.Fatalf("modules = %s", names)
+	}
+}
