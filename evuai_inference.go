@@ -232,12 +232,37 @@ func parseInferencePlannerResponse(text string, tools []plannerTool) (plannerRes
 			return plannerResponse{}, fmt.Errorf("inference router returned no arguments for %q", call.Name)
 		}
 		call.Arguments = fillUnusedArguments(call.Name, call.Arguments)
+		call.Arguments = raiseTextTokens(call.Name, call.Arguments)
 		if err := validateInferenceToolArguments(call.Arguments, tool.Parameters); err != nil {
 			return plannerResponse{}, fmt.Errorf("invalid arguments for %q: %w", call.Name, err)
 		}
 		result.Output = append(result.Output, plannerOutput{Type: "function_call", Name: call.Name, Arguments: string(call.Arguments)})
 	}
 	return result, nil
+}
+
+// minPlannedTextTokens is the least room a planned text answer gets. Planners
+// often guess a very small max_tokens, which cuts the answer off mid-sentence.
+// It is only a ceiling: a short answer costs no more.
+const minPlannedTextTokens = 2048
+
+func raiseTextTokens(name string, arguments json.RawMessage) json.RawMessage {
+	if name != "generate_text" && name != "analyze_text" && name != "read_image" {
+		return arguments
+	}
+	var object map[string]any
+	if err := json.Unmarshal(arguments, &object); err != nil || object == nil {
+		return arguments // validation reports the problem
+	}
+	if tokens, ok := object["max_tokens"].(float64); !ok || tokens >= minPlannedTextTokens {
+		return arguments
+	}
+	object["max_tokens"] = minPlannedTextTokens
+	raised, err := json.Marshal(object)
+	if err != nil {
+		return arguments
+	}
+	return raised
 }
 
 // fillUnusedArguments adds the empty values that a function requires but that

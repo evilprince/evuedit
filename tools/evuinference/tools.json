@@ -41,7 +41,7 @@
       "type": "object",
       "properties": {
         "capability": { "type": "string", "enum": ["image_to_image"], "description": "Select image editing from an input image and a text prompt." },
-        "file": { "type": "string", "description": "Input image file. For server jobs, upload it using the file field; for local CLI, pass its explicitly supplied path." },
+        "file": { "type": ["string", "null"], "description": "Input image file. For server jobs, upload it using the file field; for local CLI, pass its explicitly supplied path." },
         "prompt": { "type": "string", "description": "Instruction for how to edit the input image. Maximum 4000 characters." },
         "output": { "type": "string", "description": "Output PNG filename, not a path." }
       },

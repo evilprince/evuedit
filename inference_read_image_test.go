@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -92,5 +95,44 @@ func TestReadImageTakesTheUploadedPhoto(t *testing.T) {
 	}
 	if joined := strings.Join(args, " "); !strings.Contains(joined, "--file /uploads/photo.jpg") {
 		t.Fatalf("args: %s", joined)
+	}
+}
+
+// An uploaded image has no path, so the planner may send a null file for an edit too.
+func TestImageEditAcceptsNullFile(t *testing.T) {
+	t.Setenv("HF_TOKEN", "test-token")
+	arguments := json.RawMessage(`{"capability":"image_to_image","file":null,"prompt":"x","output":"edit.png"}`)
+	definition, err := inferenceJobDefinition(map[string]json.RawMessage{"capability": json.RawMessage(`"image_to_image"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateInferenceToolArguments(arguments, definition.Parameters); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An edit keeps the size of the photo, which is often larger than a generated image.
+func TestEditOutputMayBeAsLargeAsTheCapabilityAllows(t *testing.T) {
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewGray(image.Rect(0, 0, 2621, 1960))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := normalizePNG(data.Bytes(), 4096); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := normalizePNG(data.Bytes(), 0); err == nil {
+		t.Fatal("expected the default limit to reject a 2621 pixel wide image")
+	}
+}
+
+// A planner's guess of 100 tokens cut a damage list off.
+func TestPlannedTextAnswersGetEnoughTokens(t *testing.T) {
+	for _, name := range []string{"generate_text", "analyze_text", "read_image"} {
+		if got := string(raiseTextTokens(name, json.RawMessage(`{"max_tokens":100}`))); got != `{"max_tokens":2048}` {
+			t.Fatalf("%s: %s", name, got)
+		}
+		if got := string(raiseTextTokens(name, json.RawMessage(`{"max_tokens":8000}`))); got != `{"max_tokens":8000}` {
+			t.Fatalf("%s lowered or changed: %s", name, got)
+		}
 	}
 }

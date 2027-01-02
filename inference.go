@@ -255,7 +255,7 @@ func (tool inferenceTool) RunContext(parent context.Context, args []string, stdo
 	}
 	pngData := result.Image // MP4 bytes for video, already checked by the provider
 	if capability.Task != imageToVideoTask {
-		if pngData, err = normalizePNG(result.Image); err != nil {
+		if pngData, err = normalizePNG(result.Image, capability.Limits.MaxDimension); err != nil {
 			return err
 		}
 	}
@@ -486,7 +486,7 @@ func validateInferenceCapability(capability inferenceCapability) error {
 			return errors.New("text-to-image capabilities require a valid fal-ai provider route")
 		}
 	} else if capability.Task == "image-to-image" {
-		if capability.Provider != "fal-ai" || !inferenceIDPattern.MatchString(capability.ProviderModelID) || !strings.HasPrefix(capability.ProviderModelID, "fal-ai/") || capability.Limits.MaxInputBytes < 1 {
+		if capability.Provider != "fal-ai" || !inferenceIDPattern.MatchString(capability.ProviderModelID) || capability.Limits.MaxInputBytes < 1 {
 			return errors.New("image-to-image capabilities require a valid fal-ai provider route and input size limit")
 		}
 	} else if capability.Task == imageToVideoTask {
@@ -708,8 +708,12 @@ func (provider huggingFaceInferenceProvider) Generate(parent context.Context, ca
 	}
 	if capability.Task == "image-to-image" {
 		providerRequest = map[string]any{
-			"inputs":     base64.StdEncoding.EncodeToString(request.Image),
-			"parameters": map[string]any{"prompt": request.Prompt},
+			"prompt":                request.Prompt,
+			"image_urls":            []string{"data:" + http.DetectContentType(request.Image) + ";base64," + base64.StdEncoding.EncodeToString(request.Image)},
+			"num_images":            1,
+			"enable_safety_checker": true,
+			"output_format":         "png",
+			"sync_mode":             true,
 		}
 	}
 	requestBody, err := json.Marshal(providerRequest)
@@ -927,12 +931,13 @@ func allowedInferenceImageHost(host string) bool {
 	}
 }
 
-func normalizePNG(data []byte) ([]byte, error) {
+// normalizePNG rejects images over maxSide, which is 2048 when a capability sets no larger one.
+func normalizePNG(data []byte, maxSide int) ([]byte, error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("provider did not return a supported image: %w", err)
 	}
-	if config.Width < 1 || config.Height < 1 || config.Width > 2048 || config.Height > 2048 {
+	if config.Width < 1 || config.Height < 1 || config.Width > max(maxSide, 2048) || config.Height > max(maxSide, 2048) {
 		return nil, errors.New("provider image dimensions are outside the supported output range")
 	}
 	if format == "png" {

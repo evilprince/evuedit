@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -240,15 +241,15 @@ func TestHuggingFaceProviderImageToImageRequestAndResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Generate returned error: %v", err)
 	}
-	if gotPath != "/fal-ai/fal-ai/flux-3-image-klein" {
+	if gotPath != "/fal-ai/blackforestlabs/flux-3/klein/edit-image" {
 		t.Fatalf("provider path = %q", gotPath)
 	}
-	if gotRequest["inputs"] != base64.StdEncoding.EncodeToString(inputImage) {
-		t.Fatalf("provider input image does not match source: %#v", gotRequest["inputs"])
+	urls, ok := gotRequest["image_urls"].([]any)
+	if !ok || len(urls) != 1 || !strings.HasSuffix(fmt.Sprint(urls[0]), ";base64,"+base64.StdEncoding.EncodeToString(inputImage)) {
+		t.Fatalf("provider input image does not match source: %#v", gotRequest["image_urls"])
 	}
-	parameters, ok := gotRequest["parameters"].(map[string]any)
-	if !ok || parameters["prompt"] != "Turn the cat into a tiger" {
-		t.Fatalf("provider parameters = %#v", gotRequest["parameters"])
+	if gotRequest["prompt"] != "Turn the cat into a tiger" {
+		t.Fatalf("provider prompt = %#v", gotRequest["prompt"])
 	}
 	if !bytes.Equal(result.Image, outputImage) || result.Provider != capability.Provider || result.Model != capability.Model {
 		t.Fatalf("provider result metadata/image mismatch: %#v", result)
